@@ -49,12 +49,11 @@ scripts/
 
 start_cpu.cmd     # Install and start the CPU environment
 start_nvidia.cmd  # Install and start the NVIDIA environment
-edge_extension/   # Edge popup for importing the current browser login
 opencode.json     # opencode project config
 .env              # Chatbot config (CHATBOT_BASE_URL, CHATBOT_API_KEY, CHATBOT_MODEL)
 ```
 
-Windows launchers download Python 3.12.16 x64 and the selected packages into `.windows-env`. Existing installations are reused. The web service listens on loopback and stores completed downloads under `output/web`. TXT export drops Markdown illustration blocks, and EPUB can embed the illustrations at their original positions.
+Windows launchers download Python 3.12.16 x64 and the selected packages into `.windows-env`. Existing installations are reused. The web service listens on loopback and stores completed downloads under `output/web`. Users paste and validate a Cookie in the account panel. TXT export drops Markdown illustration blocks, and EPUB can embed the illustrations at their original positions.
 
 ## Content Structure
 

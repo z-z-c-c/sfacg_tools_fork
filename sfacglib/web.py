@@ -11,7 +11,6 @@ from datetime import UTC, datetime
 from io import BytesIO
 from math import ceil
 from pathlib import Path
-from secrets import token_urlsafe
 from threading import Event
 from time import monotonic
 from typing import Annotated, Literal
@@ -72,8 +71,6 @@ from .web_projects import (
 
 OUTPUT_DIR = PROJECT_DIR / 'output' / 'web'
 PAGE = Path(__file__).with_name('web.html')
-EDGE_PAIR = '/api/settings/edge/pair'
-EDGE_IMPORT = '/api/settings/edge/import'
 STOPPING_MESSAGE = '正在中断，等待已开始的操作结束。'
 DownloadInterval = Annotated[float, Field(ge=0, le=WEB_DOWNLOAD_INTERVAL_MAX, strict=True)]
 SessionRotateChapters = Annotated[int, Field(ge=0, le=WEB_SESSION_ROTATE_MAX, strict=True)]
@@ -134,10 +131,6 @@ class ProjectRetryInput(BaseModel):
     chapter: str | None = Field(default=None, pattern=r'^\d+:\d+$')
     download_interval: DownloadInterval | None = None
     session_rotate_chapters: SessionRotateChapters | None = None
-
-
-class EdgeImport(AccountInput):
-    ticket: str = Field(min_length=32, max_length=64)
 
 
 class RememberInput(BaseModel):
@@ -747,13 +740,8 @@ def download_book(
 async def local_requests(request: web.Request, handler):
     if request.host.split(':', 1)[0] != '127.0.0.1':
         return web.json_response({'error': '请通过本机地址打开页面。'}, status=403)
-    if request.method == 'POST':
-        origin = request.headers.get('Origin', '')
-        if request.path in (EDGE_PAIR, EDGE_IMPORT):
-            if not re.fullmatch(r'chrome-extension://[a-p]{32}', origin):
-                return web.json_response({'error': '请通过 Edge 扩展导入登录。'}, status=403)
-        elif origin != f'http://{request.host}':
-            return web.json_response({'error': '请从本机页面提交任务。'}, status=403)
+    if request.method == 'POST' and request.headers.get('Origin') != f'http://{request.host}':
+        return web.json_response({'error': '请从本机页面提交任务。'}, status=403)
     response = await handler(request)
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Content-Type-Options'] = 'nosniff'
@@ -786,7 +774,6 @@ def create_app(output_dir: Path = OUTPUT_DIR, *, credentials: WebCredentials | N
     config_lock = asyncio.Lock()
     catalog_lock = asyncio.Lock()
     projects_lock = asyncio.Lock()
-    edge_tickets: dict[str, tuple[str, float]] = {}
 
     async def run_job(nid: int, options: JobInput, cookie: str, model: ModelInput | None,
                       project: WebProject | None, retry_key: str | None):
@@ -1075,58 +1062,26 @@ def create_app(output_dir: Path = OUTPUT_DIR, *, credentials: WebCredentials | N
             remembering[kind] = data.remember
         return web.json_response({'remember': data.remember})
 
-    async def store_account(cookie: str, nickname: str):
-        nonlocal current_cookie, account_state, account_revision
-        if cookie:
-            current_cookie = cookie
-        account_state = f'已验证 · {nickname}' if nickname else '登录已验证'
-        account_state += await persist_verified('account')
-        account_revision += 1
-
-    async def verify_and_store_account(cookie: str):
-        async with config_lock:
-            try:
-                nickname = await asyncio.to_thread(check_account, cookie or current_cookie)
-            except ValueError as exc:
-                return web.json_response({'error': str(exc)}, status=400)
-            await store_account(cookie, nickname)
-            return web.json_response({'message': account_state})
-
     async def configure_account(request: web.Request):
+        nonlocal current_cookie, account_state, account_revision
         if request.content_type != 'application/json':
             return web.json_response({'error': '请求格式应为 JSON。'}, status=415)
         try:
             data = AccountInput.model_validate(await request.json())
         except (ValueError, TypeError):
             return web.json_response({'error': 'Cookie 格式或长度无效。'}, status=400)
-        return await verify_and_store_account(data.cookie.get_secret_value().strip())
-
-    async def edge_pair(request: web.Request):
-        now = monotonic()
-        for key, (origin, expires) in tuple(edge_tickets.items()):
-            if expires <= now or origin == request.headers['Origin']:
-                del edge_tickets[key]
-        if len(edge_tickets) >= 16:
-            return web.json_response({'error': '导入请求过多，请稍后重试。'}, status=429)
-        ticket = token_urlsafe(32)
-        edge_tickets[ticket] = (request.headers['Origin'], now + 30)
-        return web.json_response({'protocol': 'sfacg-edge-v1', 'ticket': ticket})
-
-    async def edge_import(request: web.Request):
-        if request.content_type != 'application/json':
-            return web.json_response({'error': '请求格式应为 JSON。'}, status=415)
-        try:
-            data = EdgeImport.model_validate(await request.json())
-        except (ValueError, TypeError):
-            return web.json_response({'error': '导入数据格式无效。'}, status=400)
-        origin, expires = edge_tickets.get(data.ticket, ('', 0))
-        if origin != request.headers['Origin'] or expires <= monotonic():
-            return web.json_response({'error': '导入请求已失效，请重新点击导入。'}, status=403)
-        del edge_tickets[data.ticket]
         cookie = data.cookie.get_secret_value().strip()
-        if not cookie:
-            return web.json_response({'error': '当前 Edge 没有可导入的菠萝包登录。'}, status=400)
-        return await verify_and_store_account(cookie)
+        async with config_lock:
+            try:
+                nickname = await asyncio.to_thread(check_account, cookie or current_cookie)
+            except ValueError as exc:
+                return web.json_response({'error': str(exc)}, status=400)
+            if cookie:
+                current_cookie = cookie
+            account_state = f'已验证 · {nickname}' if nickname else '登录已验证'
+            account_state += await persist_verified('account')
+            account_revision += 1
+            return web.json_response({'message': account_state})
 
     async def configure_model(request: web.Request):
         nonlocal current_model, model_state
@@ -1219,8 +1174,6 @@ def create_app(output_dir: Path = OUTPUT_DIR, *, credentials: WebCredentials | N
         web.post('/api/projects/{book}/{project}/delete', remove_project),
         web.get('/api/settings', config_status),
         web.post('/api/settings/account', configure_account),
-        web.post(EDGE_PAIR, edge_pair),
-        web.post(EDGE_IMPORT, edge_import),
         web.post('/api/settings/model', configure_model),
         web.post('/api/settings/remember/{kind:account|model}', configure_remember),
         web.get('/files/{job}/{format}', download_file),
