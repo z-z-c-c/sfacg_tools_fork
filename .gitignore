@@ -139,6 +139,7 @@ celerybeat.pid
 .env
 .envrc
 .venv
+/.windows-env/
 env/
 venv/
 ENV/
@@ -220,5 +221,6 @@ novel_689388_test/
 
 *.gif
 *.png
+!sfacglib/web-cookie-guide.png
 output/
 output*/

@@ -1,0 +1,15 @@
+{
+  "manifest_version": 3,
+  "name": "菠萝包登录导入",
+  "version": "1.0.0",
+  "description": "把当前 Edge 中的菠萝包登录导入本机小说下载器。",
+  "incognito": "not_allowed",
+  "permissions": ["activeTab"],
+  "optional_permissions": ["cookies"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "optional_host_permissions": ["https://sfacg.com/*", "https://passport.sfacg.com/*"],
+  "action": {
+    "default_title": "菠萝包登录导入",
+    "default_popup": "popup.html"
+  }
+}

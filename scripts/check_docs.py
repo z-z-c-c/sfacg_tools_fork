@@ -26,6 +26,7 @@ KEY_FILES = {
     'audio.py',
     'search.py',
     'base.py',
+    'web.py',
 }
 
 # Directories that MUST appear
@@ -64,7 +65,7 @@ def check_agents_md():
 
     # Check that deleted root-level files are NOT referenced as standalone
     # (they may appear inside directory paths like utils/convert.py)
-    stale_root_files = ['selectors.json', 'llm.py', 'web.py', 'ocr_fast.py', 'llm_vision.py', 'web_llm_vision.py']
+    stale_root_files = ['selectors.json', 'llm.py', 'ocr_fast.py', 'llm_vision.py', 'web_llm_vision.py']
     for name in stale_root_files:
         # Match as standalone filename (not preceded by / or .)
         pattern = rf'(?<![/\.]){re.escape(name)}(?!\w)'

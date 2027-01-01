@@ -1,17 +1,33 @@
 import re
+import unicodedata
 from html import escape as html_escape
 from io import BytesIO
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
+from bs4 import BeautifulSoup
 from loguru import logger
 
+from ..config import COOKIE_DOMAIN, PC_BASE
 from ..fetcher import Fetcher
 from . import fix_url_protocol, load_json
 from . import sanitize_filename as _sanitize_filename
-from .epub import _MEDIA_TYPES
+from .epub import _MEDIA_TYPES, _process_images
 
 _REPO_URL = 'https://github.com/light-nook-labs/sfacg'
 _ORG_AVATAR = 'https://avatars.githubusercontent.com/u/light-nook-labs'
+_STANDARD_CHAPTER = re.compile(
+    r'^第\s*(?P<chinese>[0-9零〇一二三四五六七八九十百千万两壹贰叁肆伍陆柒捌玖拾佰仟]+)\s*[章节回话]'
+    r'|^chapter\s+(?P<english>[0-9]+|[ivxlcdm]+)(?=$|[\s:.、—–-])',
+    re.IGNORECASE,
+)
+_SPECIAL_CHAPTER = re.compile(r'^(楔子|序章|终章|尾声|番外|prologue\b|epilogue\b)\s*(.*)$', re.IGNORECASE)
+_NUMBERED_CHAPTER = re.compile(r'^([0-9]+)(?:\s+|[.、:—–-]\s*|$)(.*)$')
+_HEADING_SENTENCE_PUNCTUATION = re.compile(r'[。;；]|[!?！？](?=\s*[^!?！？\s])|(?<=[A-Za-z0-9])\.$')
+_MARKDOWN_IMAGE = re.compile(r'!\[([^\]\n]*)\]\((.+)\)')
+_TXT_ILLUSTRATION = re.compile(
+    rf'^[ \t]*{_MARKDOWN_IMAGE.pattern}[ \t]*(?:\n(?:[ \t]*\n)*|$)', re.MULTILINE,
+)
 
 
 def _strip_md(text: str) -> str:
@@ -19,6 +35,9 @@ def _strip_md(text: str) -> str:
     result = []
     for line in lines:
         stripped = line.strip()
+        if _MARKDOWN_IMAGE.fullmatch(stripped):
+            result.append(stripped)
+            continue
         if stripped.startswith('#'):
             stripped = re.sub(r'^#{1,6}\s*', '', stripped)
         if stripped == '---' or stripped == '***' or stripped == '===':
@@ -352,6 +371,44 @@ body { font-family: "Noto Serif SC", "Source Han Serif SC", "Songti SC", serif;
     return html_file
 
 
+def _novel_epub_chapters(book, dir_path: Path, section: dict, fetcher: Fetcher) -> list[tuple[str, str]]:
+    chapters = []
+    for index, item in enumerate(section.get('items', []), start=1):
+        text = _read_item_text(dir_path, item).strip()
+        if not text:
+            continue
+        title = item.get('title') or f'第{item.get("sequence") or index}章'
+        paragraphs = [f'<h2>{html_escape(title)}</h2>']
+        first_line, _, remainder = text.partition('\n')
+        if remainder.strip() and first_line.strip() == title:
+            text = remainder
+        for line in text.split('\n'):
+            paragraph = line.strip()
+            if not paragraph:
+                continue
+            image = _MARKDOWN_IMAGE.fullmatch(paragraph) if not item.get('is_gif') else None
+            if image:
+                alt, src = image.groups()
+                try:
+                    url = urlsplit(urljoin(f'{PC_BASE}/', src))
+                except ValueError:
+                    url = None
+                if url and url.scheme in ('https', 'http') and url.hostname and not url.username:
+                    if url.scheme == 'http' and url.hostname.endswith(COOKIE_DOMAIN):
+                        url = url._replace(scheme='https')
+                    paragraphs.append(f'<img src="{html_escape(url.geturl())}" alt="{html_escape(alt)}"/>')
+                    continue
+            paragraphs.append(f'<p>{html_escape(paragraph)}</p>')
+        chapters.append((title, ''.join(paragraphs)))
+
+    if any('<img ' in body for _, body in chapters):
+        volume = BeautifulSoup(''.join(f'<section>{body}</section>' for _, body in chapters), 'html.parser')
+        _process_images(book, volume, fetcher)
+        chapters = [(title, node.decode_contents())
+                    for (title, _), node in zip(chapters, volume.find_all('section', recursive=False), strict=True)]
+    return chapters
+
+
 def convert_to_epub(dir_path: str | Path, fetcher: Fetcher | None = None):
     try:
         from ebooklib import epub
@@ -411,59 +468,70 @@ def convert_to_epub(dir_path: str | Path, fetcher: Fetcher | None = None):
     spine = ['nav']
     toc = []
 
-    for sec in catalog.get('sections', []):
+    for section_index, sec in enumerate(sections, start=1):
+        if isinstance(fetcher, Fetcher):
+            fetcher.check_stopped()
+        if content_type != 'comic':
+            pages = []
+            for chapter_index, (chapter_title, body) in enumerate(
+                _novel_epub_chapters(book, dir_path, sec, fetcher), start=1,
+            ):
+                page = epub.EpubHtml(
+                    title=chapter_title,
+                    file_name=f'ch_{section_index:03d}_{chapter_index:03d}.xhtml',
+                    lang='zh',
+                    content=body,
+                )
+                page.add_item(css)
+                book.add_item(page)
+                pages.append(page)
+            if pages:
+                volume_title = sec.get('title') or f'第{section_index}卷'
+                toc.append((epub.Section(volume_title, pages[0].file_name), tuple(pages)))
+                spine.extend(pages)
+            continue
+
         ch_body = f'<h2>{html_escape(sec.get("title", ""))}</h2>'
 
-        if content_type == 'comic':
-            ch_dir = sec.get('dir')
-            image_urls = sec.get('image_urls', [])
-            if local_images:
-                if ch_dir:
-                    ch_path = dir_path / ch_dir
-                    if ch_path.exists():
-                        img_files = sorted(ch_path.glob('page_*.*'))
-                        for img_file in img_files:
-                            img_data = img_file.read_bytes()
-                            fname = f'img_{sec.get("idx", 0):03d}_{img_file.name}'
-                            suffix = img_file.suffix.lower()
-                            media_type = _MEDIA_TYPES.get(suffix, 'image/jpeg')
-                            book.add_item(
-                                epub.EpubImage(
-                                    file_name=f'images/{fname}',
-                                    media_type=media_type,
-                                    content=img_data,
-                                )
-                            )
-                            ch_body += f'<img src="images/{fname}" alt=""/>'
-            else:
-                for url in image_urls:
-                    try:
-                        img_data = fetcher.get_binary(url)
-                        fname = url.split('/')[-1]
-                        suffix = Path(fname).suffix.lower() or '.jpg'
+        ch_dir = sec.get('dir')
+        image_urls = sec.get('image_urls', [])
+        if local_images:
+            if ch_dir:
+                ch_path = dir_path / ch_dir
+                if ch_path.exists():
+                    img_files = sorted(ch_path.glob('page_*.*'))
+                    for img_file in img_files:
+                        img_data = img_file.read_bytes()
+                        fname = f'img_{sec.get("idx", 0):03d}_{img_file.name}'
+                        suffix = img_file.suffix.lower()
                         media_type = _MEDIA_TYPES.get(suffix, 'image/jpeg')
-                        sec_idx = sec.get('idx', 0)
-                        epub_fname = f'img_{sec_idx:03d}_{fname}'
                         book.add_item(
                             epub.EpubImage(
-                                file_name=f'images/{epub_fname}',
+                                file_name=f'images/{fname}',
                                 media_type=media_type,
                                 content=img_data,
                             )
                         )
-                        ch_body += f'<img src="images/{epub_fname}" alt=""/>'
-                    except Exception as e:
-                        logger.warning(f'图片下载失败: {url}: {e}')
+                        ch_body += f'<img src="images/{fname}" alt=""/>'
         else:
-            for item in sec.get('items', []):
-                text = _read_item_text(dir_path, item)
-                if text:
-                    if item.get('title'):
-                        ch_body += f'<h3>{html_escape(item["title"])}</h3>'
-                    for para in text.split('\n'):
-                        para = para.strip()
-                        if para:
-                            ch_body += f'<p>{html_escape(para)}</p>'
+            for url in image_urls:
+                try:
+                    img_data = fetcher.get_binary(url)
+                    fname = url.split('/')[-1]
+                    suffix = Path(fname).suffix.lower() or '.jpg'
+                    media_type = _MEDIA_TYPES.get(suffix, 'image/jpeg')
+                    sec_idx = sec.get('idx', 0)
+                    epub_fname = f'img_{sec_idx:03d}_{fname}'
+                    book.add_item(
+                        epub.EpubImage(
+                            file_name=f'images/{epub_fname}',
+                            media_type=media_type,
+                            content=img_data,
+                        )
+                    )
+                    ch_body += f'<img src="images/{epub_fname}" alt=""/>'
+                except Exception as e:
+                    logger.warning(f'图片下载失败: {url}: {e}')
 
         ch_html = f"""<html><head><style>{css.content.decode('utf-8')}</style></head><body>{ch_body}</body></html>"""
         page = epub.EpubHtml(
@@ -482,7 +550,16 @@ def convert_to_epub(dir_path: str | Path, fetcher: Fetcher | None = None):
     book.spine = spine
 
     epub_path = dir_path.parent / f'{_sanitize_filename(title)}.epub'
-    epub.write_epub(str(epub_path), book)
+    pending = epub_path.with_suffix('.epub.pending')
+    try:
+        if isinstance(fetcher, Fetcher):
+            fetcher.check_stopped()
+        epub.write_epub(str(pending), book)
+        if isinstance(fetcher, Fetcher):
+            fetcher.check_stopped()
+        pending.replace(epub_path)
+    finally:
+        pending.unlink(missing_ok=True)
     logger.bind(force=True).info(f'EPUB: {epub_path}')
     return epub_path
 
@@ -611,27 +688,62 @@ def convert_to_pdf(dir_path: str | Path, padding: int = 0, fetcher: Fetcher | No
     return pdf_path
 
 
+def author_chapter_number(title: str) -> str | None:
+    normalized = unicodedata.normalize('NFKC', ' '.join(title.split()))
+    standard = _STANDARD_CHAPTER.match(normalized)
+    if standard:
+        return standard['chinese'] or standard['english']
+    numbered = _NUMBERED_CHAPTER.fullmatch(normalized)
+    return numbered[1] if numbered else None
+
+
+def _txt_chapter_heading(title: str, sequence: int) -> str:
+    title = ' '.join(title.split())
+    normalized = unicodedata.normalize('NFKC', title)
+    special = _SPECIAL_CHAPTER.fullmatch(title)
+    numbered = _NUMBERED_CHAPTER.fullmatch(normalized)
+
+    if _STANDARD_CHAPTER.match(normalized):
+        heading = title
+    elif special:
+        heading = ' '.join(part for part in special.groups() if part)
+    elif numbered:
+        chapter_number, chapter_name = numbered.groups()
+        heading = f'第{chapter_number}章 {chapter_name}'.strip()
+    else:
+        heading = f'第{sequence}章 {title}'.strip()
+
+    heading = _HEADING_SENTENCE_PUNCTUATION.sub('、', heading).rstrip('、')
+    return heading if len(heading) <= 100 else heading[:99].rstrip() + '…'
+
+
 def convert_to_txt(dir_path: str | Path):
     dir_path = Path(dir_path)
     catalog = load_json(dir_path / 'catalog.json')
     title = catalog.get('title') or dir_path.name
 
     parts = []
+    sequence = 0
     for sec in catalog.get('sections', []):
-        vol_title = sec.get('title', '')
-        if vol_title:
-            parts.append('## ' + vol_title)
         for item in sec.get('items', []):
-            ch_title = item.get('title', '')
-            if ch_title:
-                parts.append('### ' + ch_title)
-            text = _read_item_text(dir_path, item)
+            sequence += 1
+            chapter_title = item.get('title') or ''
+            heading = _txt_chapter_heading(chapter_title, item.get('sequence') or sequence)
+            text = _TXT_ILLUSTRATION.sub('', _read_item_text(dir_path, item)).strip()
+            first_line, _, rest = text.partition('\n')
+            if first_line and first_line.strip() in (chapter_title, heading):
+                text = rest.strip()
             if text:
-                parts.append(text)
+                parts.extend((heading, text))
 
     txt_content = '\n\n'.join(parts)
     txt_path = dir_path.parent / f'{_sanitize_filename(title)}.txt'
-    txt_path.write_text(txt_content, encoding='utf-8')
+    pending = txt_path.with_suffix('.txt.pending')
+    try:
+        pending.write_text(txt_content, encoding='utf-8')
+        pending.replace(txt_path)
+    finally:
+        pending.unlink(missing_ok=True)
     logger.bind(force=True).info(f'TXT: {txt_path}')
     return txt_path
 
@@ -642,6 +754,8 @@ def convert(dir_path: str | Path, formats: list[str] | None = None, fetcher: Fet
 
     results = {}
     for fmt in formats:
+        if isinstance(fetcher, Fetcher):
+            fetcher.check_stopped()
         if fmt == 'html':
             results['html'] = convert_to_html(dir_path, local_images=False)
         elif fmt == 'epub':

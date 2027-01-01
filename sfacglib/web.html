@@ -1,0 +1,1026 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>菠萝包小说下载器</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --paper: #f5f4ec;
+      --surface: #fffefa;
+      --ink: #182c25;
+      --muted: #54635b;
+      --line: #d9dfd4;
+      --green: #215644;
+      --soft: #e7efe6;
+      --error: #9c3b2b;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ink); background: var(--paper); font: 15px/1.6 system-ui, "Microsoft YaHei", sans-serif; }
+    main { width: min(1040px, calc(100% - 48px)); margin: 0 auto; }
+    header { padding: 72px 0 34px; border-bottom: 1px solid var(--line); }
+    h1, h2, h3, p { margin: 0; }
+    h1 { margin-bottom: 9px; font: 700 clamp(31px, 5vw, 54px)/1.2 "Noto Serif SC", "Songti SC", SimSun, serif; letter-spacing: -.035em; }
+    h2 { font-size: 20px; line-height: 1.3; }
+    h3 { font-size: 20px; line-height: 1.4; overflow-wrap: anywhere; }
+    p, small { color: var(--muted); }
+    .layout { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 22px; margin: 26px 0 56px; align-items: start; }
+    .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 26px; }
+    .card h2 { margin-bottom: 24px; }
+    form, .range, .sidebar, .settings-body { display: grid; gap: 18px; }
+    .sidebar { min-width: 0; gap: 14px; }
+    .range { grid-template-columns: 1fr 1fr; gap: 12px; }
+    .field { display: grid; gap: 7px; font-weight: 650; }
+    input, select, button { font: inherit; }
+    input[type=text], input[type=number], input[type=password], input[type=url], select { min-width: 0; width: 100%; padding: 10px 12px; color: var(--ink); background: #fff; border: 1px solid #bbc7bd; border-radius: 8px; }
+    input::placeholder { color: #647268; }
+    input[type=checkbox], input[type=radio] { width: 17px; height: 17px; accent-color: var(--green); margin: 0; }
+    :focus-visible { outline: 3px solid #b77c1d; outline-offset: 3px; }
+    fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+    legend { font-weight: 650; margin-bottom: 8px; padding: 0; }
+    .formats, .actions { display: flex; gap: 10px; flex-wrap: wrap; }
+    .option { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
+    .formats .option { border: 1px solid var(--line); padding: 8px 13px; border-radius: 8px; }
+    .formats .option:has(input:checked) { background: var(--soft); border-color: #a6beb0; }
+    .purchased { border-top: 1px solid var(--line); padding-top: 17px; display: grid; gap: 7px; }
+    .purchased small { margin-left: 25px; }
+    .settings { padding: 0 22px; }
+    .settings > summary { padding: 16px 0; font-weight: 700; cursor: pointer; }
+    .settings-body { padding-bottom: 20px; gap: 12px; }
+    .settings-body form { gap: 12px; }
+    .settings-body .button { justify-self: start; }
+    .settings-message { overflow-wrap: anywhere; }
+    .cookie-guide summary { color: var(--muted); cursor: pointer; }
+    .cookie-guide ol { margin: 8px 0 12px; padding-inline-start: 1.4em; }
+    .cookie-guide li + li { margin-top: 5px; }
+    .cookie-guide img { display: block; width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); }
+    .cookie-guide a { display: block; cursor: zoom-in; }
+    .cookie-guide-preview { position: fixed; inset: 0; margin: 0; padding: 64px 16px 16px; border: 0; width: 100%; height: 100%; max-width: none; max-height: none; background: transparent; overflow: hidden; }
+    .cookie-guide-preview[open] { display: grid; grid-template-rows: minmax(0, 1fr); place-items: center; }
+    .cookie-guide-preview::backdrop { background: #000b; }
+    .cookie-guide-preview img { display: block; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }
+    .cookie-guide-preview button { position: absolute; top: 10px; right: 16px; }
+    .button { display: inline-flex; justify-content: center; align-items: center; padding: 11px 16px; border: 0; border-radius: 8px; background: var(--green); color: #fff; font-weight: 650; cursor: pointer; text-decoration: none; }
+    .button:hover { background: #174435; }
+    .button:disabled { opacity: .65; cursor: wait; }
+    .secondary { background: var(--soft); color: var(--green); }
+    .secondary:hover { background: #d4e6d8; }
+    .catalog-panel { display: grid; gap: 10px; }
+    .catalog-scroll { max-height: 320px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
+    .catalog-scroll table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    .catalog-scroll th, .catalog-scroll td { padding: 7px 10px; text-align: left; }
+    .catalog-scroll thead th { position: sticky; top: 0; background: var(--surface); white-space: nowrap; }
+    .catalog-scroll tbody th { background: var(--soft); overflow-wrap: anywhere; }
+    .catalog-scroll td { border-top: 1px solid var(--line); }
+    .catalog-scroll td:nth-child(3) { overflow-wrap: anywhere; }
+    .catalog-scroll td:first-child { font-variant-numeric: tabular-nums; }
+    .catalog-row-actions { display: flex; gap: 4px; }
+    .catalog-row-actions .button { padding: 4px 7px; white-space: nowrap; }
+    .project-toolbar { gap: 8px; }
+    .project-toolbar .button { padding: 8px 12px; white-space: nowrap; }
+    #project-files { display: contents; }
+    .project-failures { display: grid; gap: 8px; max-height: 260px; overflow: auto; list-style: none; padding: 0; margin: 0; }
+    .project-failures li { display: flex; align-items: start; justify-content: space-between; gap: 10px; padding: 8px 0; border-top: 1px solid var(--line); }
+    .project-failure-info { min-width: 0; overflow-wrap: anywhere; }
+    .project-failure-info details { color: var(--muted); }
+    .project-failure-info summary { cursor: pointer; }
+    .project-failures button { white-space: nowrap; }
+    .danger { color: var(--error); }
+    #job { display: grid; gap: 13px; }
+    #stop-job { justify-self: start; }
+    .rate-limit-report { color: var(--muted); }
+    .rate-limit-report summary { cursor: pointer; }
+    .rate-limit-report pre { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+    #job[hidden], [hidden] { display: none !important; }
+    #phase { font-weight: 650; overflow-wrap: anywhere; }
+    #chapter, #ocr-chapter { overflow-wrap: anywhere; }
+    progress { display: block; width: 100%; height: 9px; accent-color: var(--green); }
+    #summary { font-variant-numeric: tabular-nums; }
+    #form-error, #connection, [data-error=true] { color: var(--error); }
+    .empty { border: 1px dashed #bcc8bb; padding: 22px 18px; border-radius: 10px; }
+    code { font-size: .9em; }
+    @media (max-width: 720px) {
+      main { width: calc(100% - 28px); }
+      header { padding: 40px 0 23px; }
+      .layout { grid-template-columns: 1fr; gap: 15px; margin-top: 16px; }
+      .card { padding: 21px; }
+      .catalog-scroll th, .catalog-scroll td { padding-inline: 6px; }
+      .catalog-row-actions { flex-direction: column; }
+    }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>菠萝包小说下载器</h1>
+      <p>从作品链接下载章节，导出为 TXT 或 EPUB。</p>
+    </header>
+    <div class="layout">
+      <section class="card" aria-labelledby="download-heading">
+        <h2 id="download-heading">下载小说</h2>
+        <form id="download-form">
+          <label class="field">作品链接或书籍 ID
+            <input name="book" type="text" required maxlength="512" placeholder="https://book.sfacg.com/Novel/123456/" autocomplete="off" spellcheck="false">
+          </label>
+          <div class="catalog-panel">
+            <div class="actions">
+              <button type="button" class="button secondary" id="preview-catalog">预览章节</button>
+            </div>
+            <p id="catalog-status" role="status" hidden></p>
+            <div id="catalog-panel" class="catalog-panel" hidden>
+              <label class="field">查找章节
+                <input id="catalog-search" type="text" placeholder="输入标题、作者章号或目录序号" autocomplete="off">
+              </label>
+              <div class="catalog-scroll">
+                <table aria-label="作品章节列表">
+                  <thead><tr><th scope="col">目录序号</th><th scope="col">作者章号</th><th scope="col">章节标题</th><th scope="col">设为范围</th></tr></thead>
+                  <tbody id="catalog-rows"></tbody>
+                </table>
+              </div>
+              <p id="catalog-choice" role="status" hidden></p>
+            </div>
+          </div>
+          <fieldset>
+            <legend>章节范围 <small>按目录序号，留空则下载全部</small></legend>
+            <div class="range">
+              <label class="field">起始章
+                <input name="start" type="number" min="1" step="1" placeholder="第 1 章">
+              </label>
+              <label class="field">结束章
+                <input name="end" type="number" min="1" step="1" placeholder="最后一章">
+              </label>
+            </div>
+          </fieldset>
+          <label class="field">每下载多少章更换 HTTP 会话
+            <input name="session_rotate_chapters" type="number" min="0" max="10000" step="1" value="39" required
+                   aria-describedby="session-rotate-hint">
+            <small id="session-rotate-hint">实测连续下载到第 40 章时触发滑动验证，默认每成功下载 39 章更换会话。填 0 可关闭。</small>
+          </label>
+          <label class="field">章节下载间隔（秒）
+            <input name="download_interval" type="number" min="0" max="60" step="0.1" value="0" required
+                   aria-describedby="download-interval-hint">
+            <small id="download-interval-hint">预留下载间隔设置，可按需增加每章之间的等待时间。默认 0 秒，下载完成后即可开始下一章。</small>
+          </label>
+          <fieldset>
+            <legend>导出格式</legend>
+            <div class="formats">
+              <label class="option"><input type="checkbox" name="format" value="txt"> TXT</label>
+              <label class="option"><input type="checkbox" name="format" value="epub" checked> EPUB</label>
+            </div>
+          </fieldset>
+          <div class="purchased">
+            <label class="option"><input type="checkbox" name="purchased" id="purchased" checked> 识别已购 GIF 章节</label>
+            <label class="field" id="ocr-device-field" hidden>OCR 推理设备
+              <select name="ocr_device" disabled>
+                <option value="auto">自动</option>
+                <option value="cpu">CPU</option>
+                <option value="gpu">GPU（NVIDIA CUDA）</option>
+              </select>
+            </label>
+            <fieldset id="ocr-scheduling" hidden disabled>
+              <div class="range">
+                <label class="field">同时识图的章节数
+                  <input name="ocr_workers" type="number" min="1" max="16" step="1" value="4" required>
+                </label>
+                <label class="field">待识图队列上限（章）
+                  <input name="ocr_queue_limit" type="number" min="1" max="256" step="1" value="8" required>
+                </label>
+              </div>
+            </fieldset>
+            <label class="option"><input type="checkbox" name="correct" id="correct" disabled> 用大模型纠正 OCR 错字</label>
+            <small>开启纠错后，OCR 文字会发送给你配置的模型服务。</small>
+          </div>
+          <fieldset id="correction-settings" hidden disabled>
+            <legend>纠错并发模式</legend>
+            <div class="formats">
+              <label class="option"><input type="radio" name="correction_mode" value="auto"> 自动</label>
+              <label class="option"><input type="radio" name="correction_mode" value="manual" checked> 手动</label>
+            </div>
+            <small id="correction-mode-hint">遇错会降档，恢复后最高到你设定的并发数。</small>
+            <label class="field" id="correction-workers-field" hidden>初始并发和上限
+              <input name="correction_workers" type="number" min="1" max="256" step="1" value="8" required disabled>
+            </label>
+            <label class="field">待纠错队列上限（章）
+              <input name="correction_queue_limit" type="number" min="1" max="256" step="1" value="8" required>
+            </label>
+          </fieldset>
+          <p id="form-error" role="alert" hidden></p>
+          <button type="submit" class="button" id="submit">开始下载</button>
+        </form>
+      </section>
+      <div class="sidebar">
+        <section class="card" aria-labelledby="job-heading">
+        <h2 id="job-heading">任务进度</h2>
+        <p id="empty" class="empty">开始下载后，章节进度和导出文件会显示在这里。</p>
+        <div id="job" hidden>
+          <h3 id="title"></h3>
+          <p id="phase" role="status"></p>
+          <details id="job-rate-limit" class="rate-limit-report" hidden>
+            <summary>网站返回的 429 详情</summary>
+            <pre></pre>
+          </details>
+          <p id="chapter" hidden></p>
+          <p id="ocr-chapter" hidden></p>
+          <progress id="progress" aria-label="下载与识图进度"></progress>
+          <p id="summary"></p>
+          <p id="correction-warning" data-error="true" hidden></p>
+          <button id="stop-job" type="button" class="button secondary danger" hidden>中断任务</button>
+          <p id="stop-error" role="alert" data-error="true" hidden></p>
+          <div id="files" class="actions"></div>
+        </div>
+        <p id="connection" role="alert" hidden></p>
+        </section>
+        <details class="card settings" id="projects-settings">
+          <summary>项目管理</summary>
+          <div class="settings-body">
+            <label class="field">已下载项目 <select id="projects-list" disabled></select></label>
+            <p id="project-status" role="status" hidden></p>
+            <p id="project-note" hidden></p>
+            <details id="project-rate-limit" class="rate-limit-report" hidden>
+              <summary>上次 429 响应详情</summary>
+              <pre></pre>
+            </details>
+            <div class="actions project-toolbar">
+              <div id="project-files" hidden></div>
+              <button id="retry-project" type="button" class="button secondary" hidden>重试全部未完成章节</button>
+              <button id="delete-project" type="button" class="button secondary danger" hidden>删除项目</button>
+              <button id="delete-all-projects" type="button" class="button secondary danger" disabled>删除全部项目</button>
+            </div>
+            <ul id="project-failures" class="project-failures" hidden></ul>
+          </div>
+        </details>
+        <details class="card settings" id="account-settings">
+          <summary>菠萝包账号</summary>
+          <div class="settings-body">
+            <p id="account-status" class="settings-message" role="status"></p>
+            <label class="option" id="remember-account-option" hidden>
+              <input type="checkbox" id="remember-account" disabled> 记住菠萝包登录
+            </label>
+            <p id="remember-account-error" class="settings-message" data-error="true" role="status" hidden></p>
+            <details class="cookie-guide">
+              <summary>如何获取 Cookie</summary>
+              <p>适用于桌面版 Edge、Chrome 和 Firefox。面板名称和快捷键可能略有不同。</p>
+              <ol>
+                <li>在浏览器打开 <a href="https://book.sfacg.com/" target="_blank" rel="noopener noreferrer">菠萝包官网</a>并登录。</li>
+                <li>按 <strong>F12</strong> 打开开发者工具，切到 <strong>网络（Network）</strong>，保持面板打开并刷新网页。</li>
+                <li>在「网络」面板的筛选框中输入 <code>book.sfacg.com</code>。</li>
+                <li>点开 <code>book.sfacg.com</code> 的页面请求，在 <strong>标头 → 请求标头</strong> 中找到 <code>Cookie</code>，复制它的整段值。</li>
+                <li>回到本地下载器，展开 <strong>菠萝包账号</strong>，粘贴到 <strong>登录 Cookie</strong>，再点 <strong>验证登录</strong>。</li>
+              </ol>
+              <a id="open-cookie-guide" href="/assets/cookie-guide.png" target="_blank" rel="noopener"
+                 aria-haspopup="dialog" aria-label="查看大图：Edge 获取 Cookie 示例">
+                <img src="/assets/cookie-guide.png" width="1157" height="853" loading="lazy"
+                     alt="Edge 网络面板示例，标出域名筛选、页面请求和请求标头的 Cookie 位置">
+              </a>
+            </details>
+            <form id="account-form">
+              <label class="field">登录 Cookie
+                <input name="cookie" type="password" maxlength="12000" autocomplete="off" spellcheck="false" placeholder="粘贴官网 Cookie 请求头">
+              </label>
+              <small>留空可验证本机已有配置。</small>
+              <button class="button secondary" type="submit">验证登录</button>
+            </form>
+          </div>
+        </details>
+        <details class="card settings">
+          <summary>大模型纠错</summary>
+          <div class="settings-body">
+            <p id="model-status" class="settings-message" role="status"></p>
+            <form id="model-form">
+              <label class="field">API 基础地址
+                <input name="base_url" type="url" maxlength="512" placeholder="https://api.openai.com/v1" autocomplete="off" spellcheck="false">
+              </label>
+              <label class="field">模型名称
+                <input name="model" type="text" maxlength="160" placeholder="服务商提供的模型 ID" autocomplete="off" spellcheck="false">
+              </label>
+              <label class="field">API Key
+                <input name="api_key" type="password" maxlength="2048" placeholder="本机免密服务可填占位值" autocomplete="off" spellcheck="false">
+              </label>
+              <small>支持 OpenAI 兼容接口。使用同一 API 地址时，可留空复用已配置的 API Key。</small>
+              <button class="button secondary" type="submit">测试模型连接</button>
+            </form>
+            <label class="option" id="remember-model-option" hidden>
+              <input type="checkbox" id="remember-model" disabled> 记住 API Key
+            </label>
+            <p id="remember-model-error" class="settings-message" data-error="true" role="status" hidden></p>
+          </div>
+        </details>
+      </div>
+    </div>
+  </main>
+  <dialog id="cookie-guide-preview" class="cookie-guide-preview" aria-label="Edge 获取 Cookie 示例">
+    <button id="close-cookie-guide" class="button" type="button" autofocus>关闭</button>
+    <img src="/assets/cookie-guide.png" loading="lazy" alt="Edge 网络面板中 Cookie 请求标头的位置">
+  </dialog>
+  <script>
+    const get = id => document.getElementById(id);
+    const cookieGuidePreview = get('cookie-guide-preview');
+    get('open-cookie-guide').addEventListener('click', event => {
+      if (!cookieGuidePreview.showModal || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      cookieGuidePreview.showModal();
+    });
+    get('close-cookie-guide').addEventListener('click', () => cookieGuidePreview.close());
+    cookieGuidePreview.addEventListener('click', event => {
+      if (event.target === cookieGuidePreview) cookieGuidePreview.close();
+    });
+    const form = get('download-form');
+    const button = get('submit');
+    const stopButton = get('stop-job');
+    const intervalInput = form.elements.download_interval;
+    let submitting = false;
+    let running = false;
+    let stopping = false;
+    let stopRequest = false;
+    let activeRun = '';
+    const purchased = get('purchased');
+    const correct = get('correct');
+    const ocrDevice = form.elements.ocr_device;
+    const correctionMode = form.elements.correction_mode;
+    const correctionWorkers = form.elements.correction_workers;
+    const numericOptions = ['download_interval', 'session_rotate_chapters', 'ocr_workers', 'ocr_queue_limit', 'correction_workers', 'correction_queue_limit'];
+    const jobKey = 'sfacg-last-download-v1';
+    const modelKey = 'sfacg-last-model-v1';
+
+    function readLocal(key) {
+      try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
+    }
+
+    function writeLocal(key, data) {
+      try { localStorage.setItem(key, JSON.stringify(data)); } catch { }
+    }
+
+    function updateCorrection() {
+      get('ocr-device-field').hidden = !purchased.checked;
+      get('ocr-scheduling').hidden = !purchased.checked;
+      get('ocr-scheduling').disabled = !purchased.checked;
+      ocrDevice.disabled = !purchased.checked;
+      correct.disabled = !purchased.checked;
+      if (correct.disabled) correct.checked = false;
+      const enabled = correct.checked;
+      const manual = correctionMode.value === 'manual';
+      get('correction-settings').hidden = !enabled;
+      get('correction-settings').disabled = !enabled;
+      get('correction-workers-field').hidden = !manual;
+      get('correction-mode-hint').textContent = manual
+        ? '遇错会降档，恢复后最高到你设定的并发数。'
+        : '从 4 路开始，最多 32 路，遇错自动降档。';
+      correctionWorkers.disabled = !enabled || !manual;
+    }
+
+    function safeBook(value) {
+      if (/^[0-9]{1,12}$/.test(value)) return value;
+      try {
+        const url = new URL(value);
+        if (['http:', 'https:'].includes(url.protocol) &&
+            ['book.sfacg.com', 'm.sfacg.com'].includes(url.hostname) &&
+            /^\/(novel|b)\/[0-9]+(\/mainindex)?\/?$/i.test(url.pathname)) {
+          return url.origin + url.pathname;
+        }
+      } catch { }
+      return '';
+    }
+
+    const lastJob = readLocal(jobKey);
+    for (const key of ['book', 'start', 'end']) {
+      if (typeof lastJob[key] === 'string') form.elements[key].value = lastJob[key];
+    }
+    if (Array.isArray(lastJob.formats)) {
+      for (const option of form.querySelectorAll('input[name=format]')) {
+        option.checked = lastJob.formats.includes(option.value);
+      }
+    }
+    if (typeof lastJob.purchased === 'boolean') purchased.checked = lastJob.purchased;
+    correct.checked = lastJob.correct === true;
+    ocrDevice.value = ['cpu', 'gpu'].includes(lastJob.ocr_device) ? lastJob.ocr_device : 'auto';
+    correctionMode.value = lastJob.correction_mode === 'auto' ? 'auto' : 'manual';
+    for (const name of numericOptions) {
+      const input = form.elements[name];
+      const value = lastJob[name];
+      if (Number.isFinite(value)) {
+        input.value = value;
+        if (!input.validity.valid) input.value = input.defaultValue;
+      }
+    }
+    updateCorrection();
+    form.addEventListener('input', () => {
+      updateCorrection();
+      const values = new FormData(form);
+      writeLocal(jobKey, {
+        book: safeBook(values.get('book').trim()),
+        start: values.get('start'),
+        end: values.get('end'),
+        formats: values.getAll('format'),
+        purchased: purchased.checked,
+        ocr_device: ocrDevice.value,
+        correct: correct.checked,
+        correction_mode: correctionMode.value,
+        ...Object.fromEntries(numericOptions.map(name => [name, Number(form.elements[name].value)])),
+      });
+    });
+
+    const modelForm = get('model-form');
+    function fillModel(config) {
+      if (!config) return;
+      for (const key of ['base_url', 'model']) {
+        if (typeof config[key] === 'string' && !modelForm.elements[key].value) {
+          modelForm.elements[key].value = config[key];
+        }
+      }
+    }
+    fillModel(readLocal(modelKey));
+
+    function showMessage(id, message) {
+      const element = get(id);
+      element.textContent = message;
+      element.hidden = !message;
+    }
+
+    function showRateLimit(id, report) {
+      const details = get(id);
+      details.hidden = !report;
+      if (!report) {
+        details.open = false;
+        return;
+      }
+      const headers = Object.entries(report.headers);
+      const lines = [new Date(report.observed_at).toLocaleString()];
+      if (report.chapter_sequence) lines.push(`目录第 ${report.chapter_sequence} 章`);
+      if (report.chapter_attempts) lines.push(`本轮第 ${report.chapter_attempts} 个章节下载任务`);
+      if (headers.length) lines.push(...headers.map(([key, value]) => `${key}: ${value}`));
+      else lines.push('响应中没有识别到限流相关响应头。');
+      lines.push(report.response_hint || '响应正文里没有提取到网站提示。');
+      const output = details.querySelector('pre');
+      const text = lines.join('\n');
+      if (output.textContent !== text) output.textContent = text;
+    }
+
+    const projectsPanel = get('projects-settings');
+    const projectsList = get('projects-list');
+    const projectRows = get('project-failures');
+    const retryProject = get('retry-project');
+    const deleteProject = get('delete-project');
+    const deleteAllProjects = get('delete-all-projects');
+    const stageLabels = { download: '下载', ocr: '识图', correction: '纠错' };
+    let projects = [];
+    let projectRequest = 0;
+    let projectBusy = false;
+    let nextProjectSelection = '';
+
+    function projectUrl(project) {
+      return `/api/projects/${encodeURIComponent(project.book)}/${encodeURIComponent(project.id)}`;
+    }
+
+    function projectMessage(message, error = false) {
+      get('project-status').dataset.error = String(error);
+      showMessage('project-status', message);
+    }
+
+    function updateProjectButtons() {
+      const blocked = running || submitting || projectBusy;
+      deleteAllProjects.disabled = blocked || !projects.length;
+      for (const control of [retryProject, deleteProject, ...projectRows.querySelectorAll('button')]) {
+        control.disabled = blocked;
+      }
+    }
+
+    async function loadProject() {
+      const version = ++projectRequest;
+      const project = projects.find(item => projectUrl(item) === projectsList.value);
+      const exports = get('project-files');
+      exports.replaceChildren();
+      exports.hidden = true;
+      projectRows.replaceChildren();
+      projectRows.hidden = true;
+      retryProject.hidden = true;
+      deleteProject.hidden = !project;
+      showMessage('project-note', '');
+      showRateLimit('project-rate-limit', null);
+      updateProjectButtons();
+      if (!project) return;
+      for (const format of project.formats) {
+        const link = document.createElement('a');
+        link.className = 'button secondary';
+        link.href = `${projectUrl(project)}/files/${encodeURIComponent(format)}`;
+        link.textContent = `下载 ${format.toUpperCase()}`;
+        exports.appendChild(link);
+      }
+      exports.hidden = !exports.childElementCount;
+      try {
+        const response = await fetch(projectUrl(project));
+        const details = await response.json();
+        if (projectRequest !== version) return;
+        if (!response.ok) {
+          showMessage('project-note', details.error);
+          return;
+        }
+        const chapters = details.chapters;
+        showRateLimit('project-rate-limit', details.rate_limit);
+        retryProject.hidden = !chapters.length && !details.retry_export;
+        retryProject.textContent = chapters.length ? '重试全部未完成章节' : '重新导出';
+        for (const chapter of chapters) {
+          const row = document.createElement('li');
+          const label = document.createElement('div');
+          label.className = 'project-failure-info';
+          const title = document.createElement('strong');
+          title.textContent = `${chapter.sequence ? `${chapter.sequence} · ` : ''}${chapter.title}`;
+          const detail = document.createElement('div');
+          const stage = stageLabels[chapter.stage];
+          detail.textContent = chapter.error ? `${stage}失败 · ${chapter.error}` : `待${stage}`;
+          label.append(title, detail);
+          if (chapter.diagnostic) {
+            const diagnostic = chapter.diagnostic;
+            const report = document.createElement('details');
+            const summary = document.createElement('summary');
+            summary.textContent = '下载诊断';
+            report.appendChild(summary);
+            const lines = [
+              diagnostic.note,
+              `章节地址 ${diagnostic.chapter_url}`,
+              diagnostic.response_url && `响应地址 ${diagnostic.response_url}`,
+              diagnostic.status && `HTTP ${diagnostic.status} ${diagnostic.content_type}`.trim(),
+              diagnostic.response_hint,
+            ];
+            for (const text of lines.filter(Boolean)) {
+              const line = document.createElement('div');
+              line.textContent = text;
+              report.appendChild(line);
+            }
+            if (diagnostic.has_image) {
+              const image = document.createElement('a');
+              image.href = `${projectUrl(project)}/diagnostics/${encodeURIComponent(chapter.key)}`;
+              image.target = '_blank';
+              image.rel = 'noopener';
+              image.textContent = '查看接口返回的图片';
+              report.appendChild(image);
+            }
+            label.appendChild(report);
+          }
+          const action = document.createElement('button');
+          action.type = 'button';
+          action.className = 'button secondary';
+          action.textContent = '重试';
+          action.setAttribute('aria-label', `重试 ${chapter.title}`);
+          action.addEventListener('click', () => changeProject(project, 'retry', chapter.key));
+          row.append(label, action);
+          projectRows.appendChild(row);
+        }
+        projectRows.hidden = !chapters.length;
+        const note = chapters.length ? `${chapters.length} 章未完成。`
+          : details.legacy ? '现存文件未发现可重试的章节。' : '章节处理已完成。';
+        showMessage('project-note', details.legacy ? `${note} 旧项目的状态根据本地文件推断。` : note);
+        updateProjectButtons();
+      } catch {
+        if (projectRequest === version) projectMessage('暂时无法读取项目详情。', true);
+      }
+    }
+
+    async function loadProjects(preferred = projectsList.value) {
+      const version = ++projectRequest;
+      try {
+        const response = await fetch('/api/projects');
+        if (!response.ok) throw new Error();
+        const result = await response.json();
+        if (version !== projectRequest) return;
+        projects = result;
+        const options = projects.map(project => {
+          const date = new Date(project.updated * 1000).toLocaleString();
+          return new Option(`${project.title} · ${date}`, projectUrl(project));
+        });
+        projectsList.replaceChildren(...options);
+        projectsList.disabled = !options.length;
+        if (options.some(option => option.value === preferred)) projectsList.value = preferred;
+        await loadProject();
+        if (!options.length) showMessage('project-note', '还没有下载项目。');
+      } catch {
+        projectMessage('暂时无法读取项目列表。', true);
+      }
+    }
+
+    async function changeProject(project, action, chapter = null) {
+      if (projectBusy || running || submitting) return;
+      if (action === 'retry' && !intervalInput.reportValidity()) return;
+      if (action === 'retry' && !form.elements.session_rotate_chapters.reportValidity()) return;
+      if (action === 'delete-all') {
+        if (!projects.length) return;
+        if (!window.confirm('永久删除所有已下载项目？章节文件、识图文字、导出文件和重试记录都将删除。')) return;
+      }
+      if (action === 'delete') {
+        const date = new Date(project.updated * 1000).toLocaleString();
+        if (!window.confirm(`删除「${project.title}」${date} 的项目？这次下载的文件、识图文字和导出将一并删除。`)) return;
+      }
+      projectBusy = true;
+      updateProjectButtons();
+      projectMessage(action === 'delete-all' ? '正在删除全部项目…' : '');
+      try {
+        const url = project ? `${projectUrl(project)}/${action}` : '/api/projects/delete-all';
+        const payload = action === 'retry' ? {
+          chapter,
+          download_interval: intervalInput.valueAsNumber,
+          session_rotate_chapters: form.elements.session_rotate_chapters.valueAsNumber,
+        } : {};
+        const response = await fetch(url, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        if (action === 'retry') {
+          render(result);
+          projectMessage('重试任务已开始。');
+        } else {
+          projectMessage(result.message, Boolean(result.failed));
+          await loadProjects('');
+        }
+      } catch (error) {
+        projectMessage(error.message || '无法更新项目。', true);
+      } finally {
+        projectBusy = false;
+        updateProjectButtons();
+      }
+    }
+
+    projectsPanel.addEventListener('toggle', () => {
+      if (projectsPanel.open) {
+        loadProjects(nextProjectSelection || projectsList.value);
+        nextProjectSelection = '';
+      }
+    });
+    projectsList.addEventListener('change', () => { projectMessage(''); loadProject(); });
+    retryProject.addEventListener('click', () => {
+      const project = projects.find(item => projectUrl(item) === projectsList.value);
+      if (project) changeProject(project, 'retry');
+    });
+    deleteProject.addEventListener('click', () => {
+      const project = projects.find(item => projectUrl(item) === projectsList.value);
+      if (project) changeProject(project, 'delete');
+    });
+    deleteAllProjects.addEventListener('click', () => changeProject(null, 'delete-all'));
+
+    const catalogButton = get('preview-catalog');
+    const catalogSearch = get('catalog-search');
+    let catalog;
+
+    function catalogMessage(message, error = false) {
+      get('catalog-status').dataset.error = error;
+      showMessage('catalog-status', message);
+    }
+
+    function renderCatalog() {
+      if (!catalog) return;
+      const query = catalogSearch.value.trim().normalize('NFKC').toLowerCase();
+      const numberQuery = query.replace(/^第\s*(.+?)\s*[章节回话]$/, '$1');
+      const rows = document.createDocumentFragment();
+      let visible = 0;
+      for (const section of catalog.sections) {
+        const matches = section.chapters.filter(chapter => {
+          const number = chapter.author_number || '';
+          return !query || String(chapter.sequence) === query || number.toLowerCase() === numberQuery ||
+            chapter.title.normalize('NFKC').toLowerCase().includes(query);
+        });
+        if (!matches.length) continue;
+        const heading = document.createElement('th');
+        heading.colSpan = 4;
+        heading.scope = 'row';
+        heading.textContent = section.title;
+        rows.appendChild(document.createElement('tr')).appendChild(heading);
+        for (const chapter of matches) {
+          const row = document.createElement('tr');
+          for (const value of [chapter.sequence, chapter.author_number || '—', chapter.title]) {
+            row.insertCell().textContent = value;
+          }
+          const actions = document.createElement('div');
+          actions.className = 'catalog-row-actions';
+          for (const [field, label] of [['start', '起始'], ['end', '结束']]) {
+            const select = document.createElement('button');
+            select.type = 'button';
+            select.className = 'button secondary';
+            select.textContent = label;
+            select.dataset.field = field;
+            select.dataset.sequence = chapter.sequence;
+            select.setAttribute('aria-label', `将目录序号 ${chapter.sequence} 设为${label}章`);
+            actions.appendChild(select);
+          }
+          row.insertCell().appendChild(actions);
+          rows.appendChild(row);
+        }
+        visible += matches.length;
+      }
+      if (!visible) {
+        const row = document.createElement('tr');
+        const cell = row.insertCell();
+        cell.colSpan = 4;
+        cell.textContent = '没有匹配的章节。';
+        rows.appendChild(row);
+      }
+      get('catalog-rows').replaceChildren(rows);
+      catalogMessage(query ? `匹配 ${visible} / ${catalog.total} 个目录条目` : `共 ${catalog.total} 个目录条目`);
+    }
+
+    catalogSearch.addEventListener('input', renderCatalog);
+    catalogSearch.addEventListener('keydown', event => {
+      if (event.key === 'Enter') event.preventDefault();
+    });
+    get('catalog-rows').addEventListener('click', event => {
+      const selection = event.target.closest('button[data-sequence]');
+      if (!selection) return;
+      const field = form.elements[selection.dataset.field];
+      field.value = selection.dataset.sequence;
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      const start = form.elements.start.value;
+      const end = form.elements.end.value;
+      const message = selection.dataset.field === 'start' ? '起始章' : '结束章';
+      showMessage('catalog-choice', `已将目录序号 ${field.value} 设为${message}。` +
+        (start && end && Number(start) > Number(end) ? '请调整范围，起始章不能大于结束章。' : ''));
+    });
+
+    form.elements.book.addEventListener('input', () => {
+      catalog = null;
+      get('catalog-panel').hidden = true;
+      catalogMessage('');
+      showMessage('catalog-choice', '');
+    });
+
+    catalogButton.addEventListener('click', async () => {
+      const book = form.elements.book.value.trim();
+      if (!book) {
+        form.elements.book.reportValidity();
+        form.elements.book.focus();
+        return;
+      }
+      catalogButton.disabled = true;
+      get('catalog-panel').hidden = true;
+      catalogMessage('正在读取章节目录…');
+      showMessage('catalog-choice', '');
+      try {
+        const response = await fetch('/api/catalog', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ book }),
+        });
+        const result = await response.json();
+        if (form.elements.book.value.trim() !== book) return;
+        if (!response.ok) throw new Error(result.error);
+        catalog = result;
+        catalogSearch.value = '';
+        get('catalog-panel').hidden = false;
+        renderCatalog();
+      } catch (error) {
+        if (form.elements.book.value.trim() === book) catalogMessage(error.message || '无法读取章节目录。', true);
+      } finally {
+        catalogButton.disabled = false;
+      }
+    });
+
+    function updateButton() {
+      button.disabled = submitting || running;
+      button.textContent = button.disabled ? '任务进行中…' : '开始下载';
+      stopButton.hidden = !running;
+      stopButton.disabled = stopRequest || stopping;
+      stopButton.textContent = stopping ? '正在中断…' : '中断任务';
+      updateProjectButtons();
+    }
+
+    function render(job) {
+      get('empty').hidden = Boolean(job.id);
+      get('job').hidden = !job.id;
+      const wasRunning = running;
+      stopping = job.status === 'stopping';
+      running = job.status === 'running' || stopping;
+      if (activeRun !== job.run || !running) showMessage('stop-error', '');
+      activeRun = job.run || '';
+      updateButton();
+      if (wasRunning && !running && job.id && job.book) {
+        projectMessage('');
+        if (projectsPanel.open) loadProjects(projectUrl(job));
+        else if (job.failed || job.correction_failed || job.status === 'error' || (job.status === 'stopped' && job.total)) {
+          nextProjectSelection = projectUrl(job);
+          projectsPanel.open = true;
+        }
+      }
+      if (!job.id) return;
+      get('title').textContent = job.title;
+      get('phase').textContent = job.phase;
+      get('phase').dataset.error = job.status === 'error' || Boolean(job.stop_reason);
+      showRateLimit('job-rate-limit', job.rate_limit);
+      showMessage('chapter', running && job.chapter ? `下载中 · ${job.chapter}` : '');
+      const ocrChapters = job.ocr_chapters ?? (job.ocr_chapter ? [job.ocr_chapter] : []);
+      showMessage('ocr-chapter', running && ocrChapters.length ? `识图中 · ${ocrChapters.join('、')}` : '');
+      const bar = get('progress');
+      bar.hidden = job.status === 'error';
+      if (job.total) {
+        bar.max = job.total;
+        bar.value = job.done;
+      } else {
+        bar.removeAttribute('value');
+      }
+      const counts = job.total ? [
+        `已处理 ${job.done} / ${job.total} 章`,
+        `成功 ${job.saved}`,
+        ...(job.skipped ? [`跳过 ${job.skipped}`] : []),
+        ...(job.failed ? [`失败 ${job.failed}`] : []),
+        ...(job.session_rotations ? [`已更换会话 ${job.session_rotations} 次`] : []),
+        ...(job.ocr_backend ? [`OCR ${job.ocr_backend === 'gpu' ? 'GPU（CUDA）' : 'CPU'}`] : []),
+        ...(running && job.ocr_backend ? [`识图中 ${ocrChapters.length} / ${job.ocr_limit}`,
+          `待识图 ${job.ocr_queued} / ${job.ocr_queue_limit}`] : []),
+        ...(running && job.ocr_waiting ? [`识图完成待入队 ${job.ocr_waiting}`] : []),
+        ...(running && job.correction_concurrency ? [`待纠错 ${job.correction_queued} / ${job.correction_queue_limit}`] : []),
+        ...(running && job.correction_pending ? [`纠错中 ${job.correction_pending}`] : []),
+        ...(job.corrected ? [`已校对 ${job.corrected}`] : []),
+        ...(running && job.correction_concurrency ? [`纠错并发 ${job.correction_concurrency} / ${job.correction_limit}`] : []),
+      ] : [];
+      get('summary').textContent = counts.join(' · ');
+      showMessage('correction-warning', job.correction_failed
+        ? `${job.correction_failed} 章纠错未完成，已保留原始 OCR 文字。${job.correction_error || ''}`
+        : '');
+      const files = get('files');
+      const fileKey = job.formats.length ? job.id : '';
+      if ((files.dataset.job || '') !== fileKey) {
+        files.dataset.job = fileKey;
+        files.replaceChildren(...job.formats.map(format => {
+          const link = document.createElement('a');
+          link.className = 'button secondary';
+          link.href = `/files/${job.id}/${format}`;
+          link.textContent = `下载 ${format.toUpperCase()}`;
+          return link;
+        }));
+      }
+    }
+
+    async function refresh() {
+      try {
+        const response = await fetch('/api/job');
+        if (!response.ok) throw new Error();
+        const job = await response.json();
+        if (!submitting && !stopRequest) render(job);
+        showMessage('connection', '');
+      } catch {
+        showMessage('connection', '暂时无法连接本地服务，正在重试。');
+      } finally {
+        setTimeout(refresh, 1200);
+      }
+    }
+
+    stopButton.addEventListener('click', async () => {
+      if (!activeRun || stopRequest || stopping) return;
+      stopRequest = true;
+      updateButton();
+      showMessage('stop-error', '');
+      try {
+        const response = await fetch(`/api/job/${encodeURIComponent(activeRun)}/stop`, { method: 'POST' });
+        const job = await response.json();
+        if (!response.ok) throw new Error(job.error);
+        render(job);
+      } catch (error) {
+        showMessage('stop-error', error.message || '无法中断任务。');
+      } finally {
+        stopRequest = false;
+        updateButton();
+      }
+    });
+
+    form.addEventListener('submit', async event => {
+      event.preventDefault();
+      showMessage('form-error', '');
+      const values = new FormData(form);
+      const formats = values.getAll('format');
+      if (!formats.length) {
+        showMessage('form-error', '至少选择一种导出格式。');
+        return;
+      }
+      submitting = true;
+      updateButton();
+      try {
+        const response = await fetch('/api/job', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            book: values.get('book').trim(),
+            formats,
+            start: values.get('start') ? Number(values.get('start')) : null,
+            end: values.get('end') ? Number(values.get('end')) : null,
+            include_purchased: values.has('purchased'),
+            ocr_device: values.get('ocr_device') || 'auto',
+            correct_ocr: values.has('correct'),
+            correction_mode: values.get('correction_mode') || 'manual',
+            ...Object.fromEntries(numericOptions.map(name => [name, Number(values.get(name) || form.elements[name].defaultValue)])),
+          }),
+        });
+        const job = await response.json();
+        if (!response.ok) throw new Error(job.error);
+        render(job);
+      } catch (error) {
+        showMessage('form-error', error.message || '无法提交任务。');
+      } finally {
+        submitting = false;
+        updateButton();
+      }
+    });
+
+    function setupForm(name, payload, onSuccess) {
+      const settingsForm = get(`${name}-form`);
+      const status = get(`${name}-status`);
+      const submit = settingsForm.querySelector('button');
+      settingsForm.addEventListener('submit', async event => {
+        event.preventDefault();
+        submit.disabled = true;
+        status.dataset.error = 'false';
+        status.textContent = '正在验证…';
+        try {
+          const response = await fetch(`/api/settings/${name}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload(new FormData(settingsForm))),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error);
+          status.textContent = data.message;
+          settingsForm.querySelector('input[type=password]').value = '';
+          onSuccess?.(data);
+        } catch (error) {
+          status.dataset.error = 'true';
+          status.textContent = error.message || '验证失败。';
+        } finally {
+          submit.disabled = false;
+        }
+      });
+    }
+
+    setupForm('account', values => ({ cookie: values.get('cookie').trim() }));
+    setupForm('model', values => {
+      const data = Object.fromEntries([...values].map(([key, value]) => [key, value.trim()]));
+      return Object.values(data).some(Boolean) ? data : {};
+    }, data => {
+      writeLocal(modelKey, { base_url: data.base_url, model: data.model });
+      fillModel(data);
+    });
+
+    const savingRemember = new Set();
+    for (const kind of ['account', 'model']) {
+      const checkbox = get(`remember-${kind}`);
+      checkbox.addEventListener('change', async () => {
+        const remember = checkbox.checked;
+        savingRemember.add(kind);
+        checkbox.disabled = true;
+        showMessage(`remember-${kind}-error`, '');
+        try {
+          const response = await fetch(`/api/settings/remember/${kind}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ remember }),
+          });
+          const data = await response.json();
+          if (!response.ok) throw new Error(data.error);
+          checkbox.checked = data.remember;
+        } catch (error) {
+          checkbox.checked = !remember;
+          showMessage(`remember-${kind}-error`, error.message || '无法更新保存选项。');
+        } finally {
+          savingRemember.delete(kind);
+          checkbox.disabled = false;
+        }
+      });
+    }
+
+    let settingsPoll;
+    let accountRevision = -1;
+    let settingsLoaded = false;
+
+    async function readSettings() {
+      clearTimeout(settingsPoll);
+      try {
+        const response = await fetch('/api/settings');
+        if (!response.ok) throw new Error();
+        const settings = await response.json();
+        for (const name of ['account', 'model']) {
+          const status = get(`${name}-status`);
+          if (!status.textContent || (name === 'account' && settings.account_revision > accountRevision)) {
+            status.textContent = settings[name];
+            status.dataset.error = 'false';
+          }
+          get(`remember-${name}-option`).hidden = !settings.credential_storage;
+          if (!savingRemember.has(name)) {
+            const checkbox = get(`remember-${name}`);
+            checkbox.checked = Boolean(settings.remembering?.[name]);
+            checkbox.disabled = !settings.credential_storage;
+          }
+        }
+        if (!settingsLoaded) fillModel(settings.model_config);
+        settingsLoaded = true;
+        if (settings.has_cookie) get('account-form').elements.cookie.placeholder = '已配置，留空可复用';
+        if (settings.has_model_key) modelForm.elements.api_key.placeholder = '已配置，同一 API 地址可留空';
+        accountRevision = Math.max(accountRevision, settings.account_revision);
+      } catch {
+        return;
+      } finally {
+        clearTimeout(settingsPoll);
+        if (get('account-settings').open) settingsPoll = setTimeout(readSettings, 1400);
+      }
+    }
+
+    get('account-settings').addEventListener('toggle', readSettings);
+    readSettings();
+    refresh();
+  </script>
+</body>
+</html>

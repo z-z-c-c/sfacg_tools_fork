@@ -1,5 +1,6 @@
 import random
-from threading import Lock, Semaphore
+from concurrent.futures import CancelledError
+from threading import Event, Lock, Semaphore
 from time import sleep
 from urllib.parse import urlparse
 
@@ -61,6 +62,23 @@ class RateLimiter:
             sem.release()
 
 
+class _JobRetry(Retry):
+    def __init__(self, *, stop_event: Event, **kwargs):
+        self.stop_event = stop_event
+        super().__init__(**kwargs)
+
+    def new(self, **kwargs):
+        return super().new(stop_event=self.stop_event, **kwargs)
+
+    def is_retry(self, method, status_code, has_retry_after=False):
+        return status_code != 429 and super().is_retry(method, status_code, has_retry_after)
+
+    def sleep(self, response=None):
+        retry_after = self.get_retry_after(response) if response and self.respect_retry_after_header else None
+        if self.stop_event.wait(retry_after or self.get_backoff_time()):
+            raise CancelledError()
+
+
 class Fetcher:
     """Smart HTTP fetcher with rotating UA, retry, dual sessions (public + auth).
 
@@ -91,29 +109,46 @@ class Fetcher:
         timeout: tuple[int, int] | None = None,
         rotate_ua: bool = True,
         no_auth: bool = False,
+        stop_event: Event | None = None,
     ):
         self.timeout = timeout or TIMEOUT
+        self.stop_event = stop_event
         self.rotate_ua = rotate_ua
         self.auth = None
         self._ua = random.choice(USER_AGENTS) if rotate_ua else USER_AGENTS[0]
 
-        retry_strategy = Retry(
+        retry_type = Retry if stop_event is None else _JobRetry
+        retry_options = {} if stop_event is None else {'stop_event': stop_event}
+        self._retry_strategy = retry_type(
             total=max_retries,
             backoff_factor=1,
             status_forcelist=[429, 500, 502, 503, 504],
             allowed_methods=['GET', 'POST'],
+            **retry_options,
         )
-        adapter = HTTPAdapter(max_retries=retry_strategy)
-
-        self.public_session = requests.Session()
-        self.public_session.mount('https://', adapter)
-        self.public_session.mount('http://', adapter)
+        self.public_session = self._new_session()
         self.public_rate_limiter = RateLimiter(default_delay=0)
 
-        self.auth_session = requests.Session()
-        self.auth_session.mount('https://', adapter)
-        self.auth_session.mount('http://', adapter)
+        self.auth_session = self._new_session()
         self.auth_rate_limiter = RateLimiter(default_delay=default_delay or DEFAULT_DELAY, max_concurrent=10)
+
+    def _new_session(self) -> requests.Session:
+        session = requests.Session()
+        adapter = HTTPAdapter(max_retries=self._retry_strategy)
+        session.mount('https://', adapter)
+        session.mount('http://', adapter)
+        return session
+
+    def rotate_sessions(self) -> None:
+        self.check_stopped()
+        public = self._new_session()
+        authenticated = self._new_session()
+        authenticated.headers.update(self.auth_session.headers)
+        authenticated.cookies.update(self.auth_session.cookies)
+        old_public, old_authenticated = self.public_session, self.auth_session
+        self.public_session, self.auth_session = public, authenticated
+        old_public.close()
+        old_authenticated.close()
 
     @classmethod
     def no_auth(cls, **kwargs) -> 'Fetcher':
@@ -164,6 +199,10 @@ class Fetcher:
             return self.auth_session, self.auth_rate_limiter
         return self.public_session, self.public_rate_limiter
 
+    def check_stopped(self):
+        if self.stop_event is not None and self.stop_event.is_set():
+            raise CancelledError()
+
     def get(self, url: str, params: dict | None = None, vip: bool = False, **kwargs) -> requests.Response:
         """GET request with rate limiting, UA rotation, and retry."""
         session, limiter = self._pick(vip)
@@ -175,6 +214,7 @@ class Fetcher:
 
         logger.debug(f'GET {url}')
         try:
+            self.check_stopped()
             resp = session.get(url, headers=headers, params=params, timeout=timeout, **kwargs)
             resp.raise_for_status()
             return resp
@@ -192,6 +232,7 @@ class Fetcher:
 
         logger.debug(f'POST {url}')
         try:
+            self.check_stopped()
             resp = session.post(url, headers=headers, timeout=timeout, **kwargs)
             resp.raise_for_status()
             return resp

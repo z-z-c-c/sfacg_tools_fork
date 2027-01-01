@@ -2,9 +2,15 @@ import json
 from pathlib import Path
 
 from loguru import logger
-from openai import OpenAI
+from openai import APIStatusError, OpenAI
 
-from ..config import CHATBOT_MAX_FILE_SIZE, CORRECT_OCR_SYSTEM_PROMPT, settings
+from ..config import (
+    CHATBOT_MAX_FILE_SIZE,
+    CORRECT_OCR_SYSTEM_PROMPT,
+    LLM_CORRECTION_MAX_SPLIT_DEPTH,
+    LLM_TEMPERATURE,
+    settings,
+)
 
 AGENT_SYSTEM_PROMPT = """你是 SFACG Spider 的智能助手，可以通过自然语言帮助用户完成任务。
 
@@ -490,27 +496,65 @@ def interactive_chat(base_url: str = '', api_key: str = '', model: str = ''):
             print(f'\nError: {e}\n')
 
 
+def request_ocr_correction(client: OpenAI, model: str, text: str, *, temperature: float | None = None) -> str:
+    sampling = {'temperature': temperature} if temperature is not None else {}
+
+    def split_and_retry(chunk: str, depth: int) -> str:
+        if depth >= LLM_CORRECTION_MAX_SPLIT_DEPTH or len(chunk.strip()) < 2:
+            raise ValueError('模型达到长度限制，分段重试后仍未完成纠错。')
+        start = len(chunk) // 4
+        end = 3 * len(chunk) // 4
+        boundaries = [idx + 1 for idx in range(start, end) if chunk[idx] in '\n。！？']
+        midpoint = len(chunk) // 2
+        split = min(boundaries, key=lambda index: abs(index - midpoint), default=midpoint)
+        return correct(chunk[:split], depth + 1) + correct(chunk[split:], depth + 1)
+
+    def correct(chunk: str, depth: int) -> str:
+        body = chunk.strip()
+        if not body:
+            return chunk
+        try:
+            resp = client.chat.completions.create(
+                model=model,
+                messages=[
+                    {'role': 'system', 'content': CORRECT_OCR_SYSTEM_PROMPT},
+                    {'role': 'user', 'content': f'请纠正以下OCR文本：\n\n{body}'},
+                ],
+                **sampling,
+            )
+        except APIStatusError as exc:
+            if exc.status_code == 413 or exc.code in ('context_length_exceeded', 'context_window_exceeded'):
+                return split_and_retry(chunk, depth)
+            raise
+        if not resp.choices:
+            raise ValueError('模型未返回纠错结果。')
+        choice = resp.choices[0]
+        if choice.finish_reason == 'length':
+            return split_and_retry(chunk, depth)
+        if choice.finish_reason == 'content_filter':
+            raise ValueError('模型的内容检查中止了纠错。')
+        if choice.finish_reason != 'stop':
+            raise ValueError('模型提前结束了纠错。')
+        result = (choice.message.content or '').strip()
+        if not result:
+            raise ValueError('模型没有返回可用的纠错正文。')
+        if not 0.65 * len(body) <= len(result) <= 1.35 * len(body):
+            raise ValueError('模型返回的文本长度与 OCR 原文差异过大。')
+        return chunk[:len(chunk) - len(chunk.lstrip())] + result + chunk[len(chunk.rstrip()):]
+
+    return correct(text, 0)
+
+
 def correct_ocr(text: str) -> str:
     if not settings.llm_api_key:
         logger.warning('No LLM API key configured, skipping correction')
         return text
 
-    client = OpenAI(
-        api_key=settings.llm_api_key,
-        base_url=settings.llm_base_url or 'https://api.openai.com/v1',
-    )
     model = settings.llm_model or 'gpt-4o-mini'
 
     try:
-        resp = client.chat.completions.create(
-            model=model,
-            messages=[
-                {'role': 'system', 'content': CORRECT_OCR_SYSTEM_PROMPT},
-                {'role': 'user', 'content': f'请纠正以下OCR文本：\n\n{text}'},
-            ],
-            temperature=0.1,
-        )
-        return resp.choices[0].message.content.strip()
-    except Exception as e:
-        logger.error(f'LLM correction failed: {e}')
+        with OpenAI(api_key=settings.llm_api_key, base_url=settings.llm_base_url or 'https://api.openai.com/v1') as client:
+            return request_ocr_correction(client, model, text, temperature=LLM_TEMPERATURE)
+    except Exception:
+        logger.error('LLM correction failed')
         return text

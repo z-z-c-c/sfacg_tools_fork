@@ -1,10 +1,11 @@
 import json
 import os
+import re
 
 import requests
 from loguru import logger
 
-from .config import COOKIE_DOMAIN, COOKIE_PATH, _ensure_config
+from .config import COOKIE_DOMAIN, COOKIE_PATH, URL_LOGIN_STATUS, _ensure_config
 
 _DEFAULT_UA = (
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
@@ -68,6 +69,20 @@ class Auth:
             pass
         logger.info(f'Cookies saved to {COOKIE_PATH}')
 
+    @classmethod
+    def from_cookie_header(cls, cookie_string: str) -> 'Auth':
+        if '\r' in cookie_string or '\n' in cookie_string:
+            raise ValueError('请粘贴单行 Cookie 请求头。')
+        cookie_string = re.sub(r'^cookie:\s*', '', cookie_string.strip(), flags=re.IGNORECASE)
+        auth = cls()
+        for item in cookie_string.split(';'):
+            key, separator, value = item.strip().partition('=')
+            if separator and re.fullmatch(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+", key):
+                auth._cookies[key] = value.strip()
+        if not auth._cookies:
+            raise ValueError('Cookie 格式无效。')
+        return auth
+
     def import_cookies(self, cookie_string: str) -> bool:
         """Import cookies from browser cookie string.
 
@@ -75,14 +90,9 @@ class Auth:
             cookie_string: "name1=value1; name2=value2; ..." format
                            Copy from browser DevTools → Network → Request Headers → Cookie
         """
-        cookies = {}
-        for item in cookie_string.split(';'):
-            item = item.strip()
-            if '=' in item:
-                key, _, value = item.partition('=')
-                cookies[key.strip()] = value.strip()
-
-        if not cookies:
+        try:
+            cookies = self.from_cookie_header(cookie_string)._cookies
+        except ValueError:
             logger.error('No valid cookies found in string')
             return False
 
@@ -92,37 +102,31 @@ class Auth:
 
     def validate(self, session: requests.Session) -> bool:
         """Check if saved cookies are still valid."""
+        self.is_logged_in = False
         if not self._cookies:
             return False
 
-        # Set cookies in header for correct domain matching
         cookie_str = '; '.join(f'{k}={v}' for k, v in self._cookies.items())
-        original_header = session.headers.get('cookie', '')
-        session.headers['cookie'] = cookie_str
-
         try:
             resp = session.get(
-                'https://passport.sfacg.com/Ajax/GetLoginInfo.ashx',
-                headers={'User-Agent': _DEFAULT_UA},
+                URL_LOGIN_STATUS,
+                headers={'User-Agent': _DEFAULT_UA, 'Cookie': cookie_str},
                 timeout=10,
+                allow_redirects=False,
             )
-        except requests.RequestException as e:
-            logger.warning(f'Cookie validation network error: {e}')
-            session.headers['cookie'] = original_header
+        except requests.RequestException:
+            logger.warning('Cookie validation network error')
             return False
 
-        if resp.status_code == 200 and 'login:"true"' in resp.text:
-            # Extract nickname from response
-            import re
-
-            nickname_match = re.search(r'nickname:"([^"]+)"', resp.text)
-            if nickname_match:
-                self.username = nickname_match.group(1)
-            logger.info(f'Session cookies are valid for {self.username}')
+        login_match = re.search(r"""\blogin['"]?\s*:\s*(?:"true"|'true'|true\b)""", resp.text, re.IGNORECASE)
+        if resp.status_code == 200 and login_match:
+            nickname_match = re.search(r"""\bnickname['"]?\s*:\s*(['"])(.*?)\1""", resp.text)
+            self.username = nickname_match[2] if nickname_match else ''
+            self.is_logged_in = True
+            logger.info('Session cookies are valid')
             return True
 
         logger.info('Session cookies expired')
-        session.headers['cookie'] = original_header
         return False
 
     def apply(self, session: requests.Session):

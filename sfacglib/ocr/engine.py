@@ -4,63 +4,81 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from io import BytesIO
 from pathlib import Path
+from typing import Literal
 
 import numpy as np
 from loguru import logger
 from PIL import Image
 
-from ..config import OCR_WORKERS
+from ..config import (
+    OCR_WATERMARK_LIGHTNESS,
+    OCR_WATERMARK_MARGIN,
+    OCR_WATERMARK_MIN_PIXELS,
+    OCR_WATERMARK_ROW_GAP,
+    OCR_WORKERS,
+    settings,
+)
 
-_ocr_instance = None
+OCRDevice = Literal['auto', 'cpu', 'gpu']
+OCRBackend = Literal['cpu', 'gpu']
+_ocr_instances = {}
 _ocr_lock = threading.Lock()
-_gpu_available: bool | None = None
+_cuda_provider = 'CUDAExecutionProvider'
 
 
-def _check_gpu_available() -> bool:
-    global _gpu_available
-    if _gpu_available is not None:
-        return _gpu_available
-    try:
-        import onnxruntime as ort
-
-        providers = ort.get_available_providers()
-        _gpu_available = 'CUDAExecutionProvider' in providers
-        if _gpu_available:
-            logger.info('GPU available (CUDA provider found)')
-        else:
-            logger.info(f'GPU not available, providers: {providers}')
-    except ImportError:
-        _gpu_available = False
-    return _gpu_available
+class OCRDeviceUnavailable(ValueError):
+    pass
 
 
-def _get_providers() -> list[str]:
-    if _check_gpu_available():
-        return ['CUDAExecutionProvider', 'CPUExecutionProvider']
-    return ['CPUExecutionProvider']
-
-
-def _get_ocr(cpu_num_threads: int = 4):
-    global _ocr_instance
-    if _ocr_instance is not None:
-        return _ocr_instance
+def _get_ocr(cpu_num_threads: int, backend: OCRBackend):
+    key = (cpu_num_threads, backend)
     with _ocr_lock:
-        if _ocr_instance is not None:
-            return _ocr_instance
+        if key in _ocr_instances:
+            return _ocr_instances[key]
         try:
-            from rapidocr_onnxruntime import RapidOCR
+            from rapidocr import RapidOCR
+            import onnxruntime as ort
+        except ImportError as exc:
+            raise ImportError('OCR dependencies not installed. Run: uv sync --extra ocr') from exc
 
-            use_gpu = _check_gpu_available()
-            logger.info(f'Initializing OCR (GPU={use_gpu})')
-            _ocr_instance = RapidOCR(
-                cpu_num_threads=cpu_num_threads,
-                rec_use_cuda=use_gpu,
-                cls_use_cuda=use_gpu,
-                det_use_cuda=use_gpu,
-            )
-        except ImportError:
-            raise ImportError('OCR dependencies not installed. Run: uv sync --extra ocr')
-    return _ocr_instance
+        use_gpu = backend == 'gpu'
+        if use_gpu:
+            if _cuda_provider not in ort.get_available_providers():
+                raise OCRDeviceUnavailable('找不到 CUDA 推理后端。请选择自动或 CPU，或检查 NVIDIA 驱动和 GPU 运行库。')
+            preload_dlls = getattr(ort, 'preload_dlls', None)
+            if preload_dlls is not None:
+                preload_dlls()
+        ocr = RapidOCR(params={
+            'Global.use_preprocess_img': settings.ocr_use_preprocess_img,
+            'Global.use_det': False,
+            'Global.use_cls': False,
+            'Global.use_rec': True,
+            'EngineConfig.onnxruntime.use_cuda': use_gpu,
+            'EngineConfig.onnxruntime.intra_op_num_threads': cpu_num_threads,
+            'EngineConfig.onnxruntime.inter_op_num_threads': cpu_num_threads,
+        })
+        session = ocr._load_rec_model().session.session
+        if use_gpu and _cuda_provider not in session.get_providers():
+            raise OCRDeviceUnavailable('CUDA 初始化后不可用。请选择自动或 CPU，或检查 NVIDIA 驱动和 GPU 运行库。')
+        _ocr_instances[key] = ocr
+        logger.info(f'OCR 推理后端: {backend.upper()}')
+        return ocr
+
+
+def select_ocr_backend(device: OCRDevice, cpu_num_threads: int = 4) -> OCRBackend:
+    if device != 'cpu':
+        try:
+            _get_ocr(cpu_num_threads, 'gpu')
+            return 'gpu'
+        except Exception as exc:
+            if device == 'gpu':
+                if isinstance(exc, OCRDeviceUnavailable):
+                    raise
+                logger.warning(f'CUDA OCR 初始化失败: {exc}')
+                raise OCRDeviceUnavailable('CUDA 初始化失败。请选择自动或 CPU，或检查 NVIDIA 驱动和 GPU 运行库。') from exc
+            logger.info(f'自动模式使用 CPU OCR: {exc}')
+    _get_ocr(cpu_num_threads, 'cpu')
+    return 'cpu'
 
 
 def gif_to_frames(gif_bytes: bytes) -> list[Image.Image]:
@@ -93,6 +111,41 @@ def crop_whitespace(image: Image.Image) -> Image.Image | None:
     if len(rows) == 0 or len(cols) == 0:
         return None
     return image.crop((cols[0], rows[0], cols[-1] + 1, rows[-1] + 1))
+
+
+def _prepare_gif_frame(frame: Image.Image) -> Image.Image:
+    gray = np.asarray(frame.convert('L'))
+    red, green, blue = np.asarray(frame).transpose(2, 0, 1)
+    warm = (
+        (red >= OCR_WATERMARK_LIGHTNESS)
+        & (gray >= 170)
+        & (np.subtract(red, green, dtype=np.int16) >= 3)
+        & (np.subtract(green, blue, dtype=np.int16) >= 2)
+        & (np.subtract(red, blue, dtype=np.int16) >= 8)
+    )
+    rows = np.flatnonzero(warm.any(axis=1))
+    if not rows.size:
+        return frame
+
+    cut_points = np.flatnonzero(np.diff(rows) > OCR_WATERMARK_ROW_GAP) + 1
+    cleaned = None
+    margin = OCR_WATERMARK_MARGIN
+    for group in np.split(rows, cut_points):
+        top, bottom = int(group[0]), int(group[-1]) + 1
+        band = warm[top:bottom]
+        if band.sum() < OCR_WATERMARK_MIN_PIXELS:
+            continue
+        columns = np.flatnonzero(band.any(axis=0))
+        left, right = int(columns[0]), int(columns[-1]) + 1
+        if right - left > frame.width // 2:
+            continue
+        if cleaned is None:
+            cleaned = gray.copy()
+        area = np.s_[max(0, top - margin):bottom + margin, max(0, left - margin):right + margin]
+        region = cleaned[area]
+        region[warm[area] | (region >= OCR_WATERMARK_LIGHTNESS)] = 255
+
+    return Image.fromarray(cleaned) if cleaned is not None else frame
 
 
 def find_line_gaps(gray_array: np.ndarray, min_gap: int = 5) -> list[tuple[int, int]]:
@@ -174,15 +227,11 @@ def _extract_line_images(gray: np.ndarray, lines_bounds: list[tuple[int, int]]) 
     return result
 
 
-def _ocr_line_rec_only(args: tuple[int, Image.Image]) -> tuple[int, str]:
-    line_id, img = args
+def _ocr_line_rec_only(ocr, line_id: int, img: Image.Image) -> tuple[int, str]:
     try:
-        ocr = _get_ocr()
-        result, _ = ocr(img, use_det=False, use_cls=False, use_rec=True)
-        if not result:
-            return line_id, ''
+        result = ocr(img)
         parts = []
-        for text, conf in result:
+        for text in result.txts or ():
             text = text.strip()
             if text and re.search(r'[\u4e00-\u9fff]', text):
                 parts.append(text)
@@ -192,7 +241,9 @@ def _ocr_line_rec_only(args: tuple[int, Image.Image]) -> tuple[int, str]:
         return line_id, ''
 
 
-def ocr_gif(gif_bytes: bytes, workers: int = OCR_WORKERS, cpu_num_threads: int = 4) -> str:
+def ocr_gif(
+    gif_bytes: bytes, workers: int = OCR_WORKERS, cpu_num_threads: int = 4, *, device: OCRDevice = 'auto',
+) -> str:
     start_time = time.perf_counter()
     logger.info(f'ocr_gif: {len(gif_bytes)} bytes')
 
@@ -202,7 +253,7 @@ def ocr_gif(gif_bytes: bytes, workers: int = OCR_WORKERS, cpu_num_threads: int =
     global_line_id = 0
 
     for frame_idx, frame in enumerate(frames):
-        cropped = crop_whitespace(frame)
+        cropped = crop_whitespace(_prepare_gif_frame(frame))
         if cropped is None:
             frame_offsets.append(global_line_id)
             continue
@@ -226,11 +277,12 @@ def ocr_gif(gif_bytes: bytes, workers: int = OCR_WORKERS, cpu_num_threads: int =
 
     logger.info(f'ocr_gif: {len(all_line_images)} total lines, processing...')
 
-    _get_ocr(cpu_num_threads=cpu_num_threads)
+    backend = select_ocr_backend(device, cpu_num_threads)
+    ocr = _get_ocr(cpu_num_threads, backend)
 
     all_results: dict[int, str] = {}
     with ThreadPoolExecutor(max_workers=workers) as executor:
-        futures = {executor.submit(_ocr_line_rec_only, (lid, img)): lid for lid, img in all_line_images}
+        futures = [executor.submit(_ocr_line_rec_only, ocr, lid, img) for lid, img in all_line_images]
         for future in as_completed(futures):
             lid, text = future.result()
             if text:
@@ -294,7 +346,9 @@ def remove_pinyin_to_bytes(gif_bytes: bytes, fmt: str = 'PNG') -> bytes:
     return buf.getvalue()
 
 
-def ocr_image(image_source: str | Path, workers: int = OCR_WORKERS, cpu_num_threads: int = 4) -> str:
+def ocr_image(
+    image_source: str | Path, workers: int = OCR_WORKERS, cpu_num_threads: int = 4, *, device: OCRDevice = 'auto',
+) -> str:
     if isinstance(image_source, Path) or not str(image_source).startswith('http'):
         img_bytes = Path(image_source).read_bytes()
     else:
@@ -302,11 +356,16 @@ def ocr_image(image_source: str | Path, workers: int = OCR_WORKERS, cpu_num_thre
 
         img_bytes = Fetcher().get_binary(str(image_source))
 
-    suffix = Path(str(image_source)).suffix.lower()
-    if suffix == '.gif':
-        return ocr_gif(img_bytes, workers, cpu_num_threads)
+    return ocr_bytes(img_bytes, workers, cpu_num_threads, device=device)
 
-    img = Image.open(BytesIO(img_bytes))
+
+def ocr_bytes(
+    image_bytes: bytes, workers: int = OCR_WORKERS, cpu_num_threads: int = 4, *, device: OCRDevice = 'auto',
+) -> str:
+    img = Image.open(BytesIO(image_bytes))
+    if img.format == 'GIF':
+        img.close()
+        return ocr_gif(image_bytes, workers, cpu_num_threads, device=device)
     if img.mode == 'P' and 'transparency' in img.info:
         rgba = img.convert('RGBA')
         bg = Image.new('RGB', rgba.size, (255, 255, 255))
@@ -326,28 +385,17 @@ def ocr_image(image_source: str | Path, workers: int = OCR_WORKERS, cpu_num_thre
     de_pinyin = _remove_pinyin_from_image(gray, lines_bounds)
     line_images = _extract_line_images(de_pinyin, lines_bounds)
 
-    _get_ocr(cpu_num_threads=cpu_num_threads)
+    backend = select_ocr_backend(device, cpu_num_threads)
+    ocr = _get_ocr(cpu_num_threads, backend)
     if line_images:
-        _ocr_line_rec_only((0, line_images[0][1]))
+        _ocr_line_rec_only(ocr, *line_images[0])
 
     results: dict[int, str] = {}
     with ThreadPoolExecutor(max_workers=workers) as executor:
-        futures = {executor.submit(_ocr_line_rec_only, (lid, img)): lid for lid, img in line_images}
+        futures = [executor.submit(_ocr_line_rec_only, ocr, lid, img) for lid, img in line_images]
         for future in as_completed(futures):
             lid, text = future.result()
             if text:
                 results[lid] = text
 
     return '\n'.join(results[i] for i in sorted(results))
-
-
-def ocr_bytes(image_bytes: bytes, workers: int = OCR_WORKERS, cpu_num_threads: int = 4) -> str:
-    from io import BytesIO
-
-    from PIL import Image
-
-    img = Image.open(BytesIO(image_bytes))
-    if img.format == 'GIF':
-        return ocr_gif(image_bytes, workers, cpu_num_threads)
-    else:
-        return ocr_image(img, workers, cpu_num_threads)

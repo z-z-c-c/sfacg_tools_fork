@@ -46,7 +46,10 @@ class Catalog(BaseModel):
 
 class NovelCatalogItem(CatalogItem):
     chapter_id: str = ''
+    chapter_url: str = ''
+    is_vip: bool | None = None
     is_gif: bool = False
+    sequence: int | None = None
 
 
 class NovelCatalogSection(CatalogSection):

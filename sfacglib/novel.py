@@ -1,6 +1,7 @@
 import re
 import time
 from pathlib import Path
+from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup, NavigableString, Tag
 from loguru import logger
@@ -30,10 +31,24 @@ from .utils import sanitize_filename as _sanitize_filename
 ICN_IMG = '\ue905'
 
 
-def _chapter_url(novel_id: str, vol_id: str, chapter_id: str, is_gif: bool) -> str:
-    if is_gif:
+def _chapter_url(novel_id: str, vol_id: str, chapter_id: str, is_vip: bool) -> str:
+    if is_vip:
         return f'{PC_BASE}/vip/c/{chapter_id}/'
     return f'{PC_BASE}/Novel/{novel_id}/{vol_id}/{chapter_id}/'
+
+
+def _official_chapter_url(href: str, base: str) -> str:
+    if not href:
+        return ''
+    try:
+        link = urlsplit(urljoin(base, href))
+        official = urlsplit(PC_BASE)
+        if (link.scheme not in ('http', 'https') or link.hostname != official.hostname
+                or link.username is not None or link.port not in (None, 443)):
+            return ''
+        return link._replace(scheme=official.scheme, netloc=official.netloc, fragment='').geturl()
+    except ValueError:
+        return ''
 
 
 class NovelChapter(Item):
@@ -47,8 +62,13 @@ class NovelChapter(Item):
         novel_id: str,
         vol_id: str,
         is_gif: bool = False,
+        *,
+        chapter_url: str = '',
+        is_vip: bool | None = None,
     ):
-        url = _chapter_url(novel_id, vol_id, chapter_id, is_gif)
+        url = _official_chapter_url(chapter_url, f'{PC_BASE}/')
+        self.is_vip = bool(is_gif or is_vip or urlsplit(url).path.lower().startswith('/vip/c/'))
+        url = url or _chapter_url(novel_id, vol_id, chapter_id, self.is_vip)
         super().__init__(idx, title, url)
         self.chapter_id = chapter_id
         self.fetcher = fetcher
@@ -56,6 +76,14 @@ class NovelChapter(Item):
         self.novel_id = novel_id
         self.vol_id = vol_id
         self.is_gif = is_gif
+
+    @classmethod
+    def from_catalog(
+        cls, entry: NovelCatalogItem, section: NovelCatalogSection, novel_id: str,
+        fetcher: Fetcher, selectors: Selectors,
+    ) -> 'NovelChapter':
+        return cls(entry.idx, entry.title, entry.chapter_id, fetcher, selectors, novel_id, section.vol_id,
+                   entry.is_gif, chapter_url=entry.chapter_url, is_vip=entry.is_vip)
 
     def download(self, save_path: Path, pbar=None, lock=None):
         if save_path.exists() or save_path.with_suffix('.gif').exists():
@@ -81,9 +109,13 @@ class NovelChapter(Item):
             if attempt > 0:
                 delay = VIP_RETRY_DELAYS[attempt - 1]
                 logger.warning(f'VIP retry {attempt}/{len(VIP_RETRY_DELAYS)} after {delay}s...')
-                time.sleep(delay)
+                stop_event = getattr(self.fetcher, 'stop_event', None)
+                if stop_event is None:
+                    time.sleep(delay)
+                else:
+                    stop_event.wait(delay)
+                    self.fetcher.check_stopped()
 
-            self.fetcher.auth_rate_limiter.wait('vip.sfacg.com')
             resp = self.fetcher.get(src, headers={'Referer': self.url}, timeout=(10, 30), vip=True)
             gif_bytes = resp.content
 
@@ -95,7 +127,7 @@ class NovelChapter(Item):
 
         valid, info = validate_gif(gif_bytes, VIP_IMAGE_WIDTH)
         if not valid:
-            raise ValueError(f'VIP GIF invalid (not subscribed?): {info} ({self.url})')
+            raise ValueError(f'VIP GIF invalid: {info} ({self.url})')
 
         gif_path.write_bytes(gif_bytes)
         logger.info(f'VIP GIF: {gif_path.name} ({len(gif_bytes)} bytes)')
@@ -120,16 +152,32 @@ class NovelChapter(Item):
         content_md = f'### {title}\n\n{other_info}\n\n'
 
         if content_tag:
-            content_md += self._parse_children(content_tag)
+            body_md = self._parse_children(content_tag)
+            if not body_md.strip():
+                raise ValueError('章节网页没有可提取的正文或插图。')
+            content_md += body_md
 
         return content_md, f'<div class="ch">{content_html}</div>'
 
     def _soup(self) -> BeautifulSoup:
-        html = self.fetcher.get_html(self.url)
+        if self.is_vip:
+            response = self.fetcher.get(self.url, vip=True, allow_redirects=False)
+            html = response.text
+        else:
+            html = self.fetcher.get_html(self.url)
         return BeautifulSoup(html, 'html.parser')
 
-    @staticmethod
-    def _parse_children(container: Tag) -> str:
+    def _image_markdown(self, img: Tag) -> str:
+        src = img.get('data-original') or img.get('data-src') or img.get('src')
+        if not src:
+            return ''
+        try:
+            src = urljoin(self.url, src)
+        except ValueError:
+            logger.warning(f'无法解析章节图片地址: {self.url}')
+        return f'![]({src})'
+
+    def _parse_children(self, container: Tag) -> str:
         md = ''
         for child in container.children:
             if isinstance(child, NavigableString):
@@ -138,9 +186,10 @@ class NovelChapter(Item):
                     md += f'{text}\n\n'
             elif isinstance(child, Tag):
                 if child.name == 'img':
-                    src = child.get('src', '')
-                    md += f'![]({src})\n\n'
-                elif child.name == 'p':
+                    md += f'{self._image_markdown(child)}\n\n'
+                elif child.name == 'p' or child.find('img'):
+                    for img in child.find_all('img'):
+                        img.replace_with(f'\n\n{self._image_markdown(img)}\n\n')
                     md += f'{child.get_text().strip()}\n\n'
                 elif child.name == 'br':
                     continue
@@ -377,9 +426,10 @@ class Novel(Container):
         self.nid = str(nid)
         self.id = str(nid)
         self.sel = selectors or Selectors()
+        self._setup_error: Exception | None = None
 
         if not self.setup():
-            raise InvalidNovelError(f'HTTP错误或URL无效 (nid={nid})')
+            raise InvalidNovelError(f'无法读取作品或章节目录 (nid={nid})') from self._setup_error
 
     def download(self, ext: str = 'md'):
         super().download(ext=ext, item_prefix='ch')
@@ -388,6 +438,7 @@ class Novel(Container):
         return NovelCatalog.load(self.dir_path / 'catalog.json')
 
     def setup(self) -> bool:
+        self._setup_error = None
         try:
             html = self.fetcher.get_html(f'{URL_NOVEL_INDEX}{self.nid}')
             soup = BeautifulSoup(html, 'html.parser')
@@ -429,93 +480,7 @@ Generated by [SFACG Spider](https://github.com/light-nook-labs/sfacg)
 """
             (self.dir_path / 'info.md').write_text(info_md, encoding='utf-8')
 
-            html = self.fetcher.get_html(f'{PC_BASE}/Novel/{self.nid}/MainIndex/')
-            soup = BeautifulSoup(html, 'html.parser')
-
-            self.sel.find(soup, 'novel_pc_index', 'volume_headers', url=f'{PC_BASE}/Novel/{self.nid}/MainIndex/')
-
-            sections = []
-            vol_idx = 0
-            for hd in self.sel.find_all(soup, 'novel_pc_index', 'volume_headers'):
-                vol_idx += 1
-                vol_title_tag = self.sel.find(hd, 'novel_pc_index', 'volume_title', required=False)
-                vol_title = vol_title_tag.get_text().strip() if vol_title_tag else '未命名卷'
-
-                vol_id = ''
-                for sib in hd.next_siblings:
-                    if not hasattr(sib, 'name') or not sib.name:
-                        continue
-                    sib_class = sib.get('class', [])
-                    if 'catalog-hd' in sib_class:
-                        break
-                    if 'catalog-list' not in sib_class:
-                        continue
-
-                    for a in self.sel.find_all(sib, 'novel_pc_index', 'chapter_links'):
-                        href = a.get('href', '')
-                        if not href:
-                            continue
-
-                        if not vol_id:
-                            m = re.search(r'/Novel/\d+/(\d+)/', href)
-                            if m:
-                                vol_id = m.group(1)
-
-                        break
-                    break
-
-                items = []
-                ch_idx = 0
-                for sib in hd.next_siblings:
-                    if not hasattr(sib, 'name') or not sib.name:
-                        continue
-                    sib_class = sib.get('class', [])
-                    if 'catalog-hd' in sib_class:
-                        break
-                    if 'catalog-list' not in sib_class:
-                        continue
-
-                    for a in self.sel.find_all(sib, 'novel_pc_index', 'chapter_links'):
-                        href = a.get('href', '')
-                        if not href:
-                            continue
-                        ch_idx += 1
-
-                        chapter_id = ''
-                        m = re.search(r'/(\d+)/?$', href)
-                        if m:
-                            chapter_id = m.group(1)
-
-                        is_vip = self.sel.find(a, 'novel_pc_index', 'vip_badge', required=False) is not None
-                        icn_tag = self.sel.find(a, 'novel_pc_index', 'image_badge', required=False)
-                        has_img = icn_tag is not None and icn_tag.get_text() == ICN_IMG
-                        title = a.get('title', '') or a.get_text().replace('VIP', '').strip()
-
-                        is_gif = is_vip and not has_img
-
-                        safe_title = _sanitize_filename(title)
-                        file = f'sec_{vol_idx:03d}_{_sanitize_filename(vol_title)}/ch_{ch_idx:03d}_{safe_title}.md'
-
-                        items.append(
-                            NovelCatalogItem(
-                                idx=ch_idx,
-                                title=title,
-                                chapter_id=chapter_id,
-                                is_gif=is_gif,
-                                file=file,
-                            )
-                        )
-
-                sections.append(
-                    NovelCatalogSection(
-                        idx=vol_idx,
-                        title=vol_title,
-                        vol_id=vol_id,
-                        dir=f'sec_{vol_idx:03d}_{_sanitize_filename(vol_title)}',
-                        items=items,
-                    )
-                )
-
+            sections = self.read_chapter_catalog(self.nid, self.fetcher, self.sel)
             catalog = NovelCatalog(
                 id=self.id,
                 title=self.title,
@@ -529,27 +494,100 @@ Generated by [SFACG Spider](https://github.com/light-nook-labs/sfacg)
 
             return True
         except Exception as e:
+            self._setup_error = e
             logger.error(f'Setup failed: {e}')
             return False
+
+    @staticmethod
+    def read_chapter_catalog(nid: int | str, fetcher: Fetcher, selectors: Selectors) -> list[NovelCatalogSection]:
+        index_url = f'{PC_BASE}/Novel/{nid}/MainIndex/'
+        html = fetcher.get_html(index_url)
+        soup = BeautifulSoup(html, 'html.parser')
+
+        selectors.find(soup, 'novel_pc_index', 'volume_headers', url=index_url)
+
+        sections = []
+        vol_idx = 0
+        chapter_sequence = 0
+        for hd in selectors.find_all(soup, 'novel_pc_index', 'volume_headers'):
+            vol_idx += 1
+            vol_title_tag = selectors.find(hd, 'novel_pc_index', 'volume_title', required=False)
+            vol_title = vol_title_tag.get_text().strip() if vol_title_tag else '未命名卷'
+
+            vol_id = ''
+            items = []
+            ch_idx = 0
+            for sib in hd.next_siblings:
+                if not hasattr(sib, 'name') or not sib.name:
+                    continue
+                sib_class = sib.get('class', [])
+                if 'catalog-hd' in sib_class:
+                    break
+                if 'catalog-list' not in sib_class:
+                    continue
+
+                for a in selectors.find_all(sib, 'novel_pc_index', 'chapter_links', required=False):
+                    chapter_url = _official_chapter_url(a.get('href', ''), index_url)
+                    if not chapter_url:
+                        continue
+                    chapter_path = urlsplit(chapter_url).path
+                    if not vol_id:
+                        volume_match = re.search(r'/Novel/\d+/(\d+)/', chapter_path, re.IGNORECASE)
+                        if volume_match:
+                            vol_id = volume_match.group(1)
+                    ch_idx += 1
+                    chapter_sequence += 1
+
+                    chapter_id = ''
+                    m = re.search(r'/(\d+)/?$', chapter_path)
+                    if m:
+                        chapter_id = m.group(1)
+
+                    is_vip = (chapter_path.lower().startswith('/vip/c/')
+                              or selectors.find(a, 'novel_pc_index', 'vip_badge', required=False) is not None)
+                    icn_tag = selectors.find(a, 'novel_pc_index', 'image_badge', required=False)
+                    has_img = icn_tag is not None and icn_tag.get_text() == ICN_IMG
+                    title = a.get('title', '') or a.get_text().replace('VIP', '').strip()
+
+                    is_gif = is_vip and not has_img
+
+                    safe_title = _sanitize_filename(title)
+                    file = f'sec_{vol_idx:03d}_{_sanitize_filename(vol_title)}/ch_{ch_idx:03d}_{safe_title}.md'
+
+                    items.append(
+                        NovelCatalogItem(
+                            idx=ch_idx,
+                            title=title,
+                            chapter_id=chapter_id,
+                            chapter_url=chapter_url,
+                            is_vip=is_vip,
+                            is_gif=is_gif,
+                            file=file,
+                            sequence=chapter_sequence,
+                        )
+                    )
+
+            if not items:
+                continue
+            sections.append(
+                NovelCatalogSection(
+                    idx=vol_idx,
+                    title=vol_title,
+                    vol_id=vol_id,
+                    dir=f'sec_{vol_idx:03d}_{_sanitize_filename(vol_title)}',
+                    items=items,
+                )
+            )
+
+        if not sections:
+            raise InvalidNovelError('作品目录没有可读取的章节。')
+        return sections
 
     def get_download_items(self) -> list[tuple[NovelVolume, NovelChapter]]:
         catalog = self._load_catalog()
         items = []
         for sec in catalog.sections:
-            chapters = []
-            for item in sec.items:
-                chapters.append(
-                    NovelChapter(
-                        idx=item.idx,
-                        title=item.title,
-                        chapter_id=item.chapter_id,
-                        fetcher=self.fetcher,
-                        sel=self.sel,
-                        novel_id=self.nid,
-                        vol_id=sec.vol_id,
-                        is_gif=item.is_gif,
-                    )
-                )
+            chapters = [NovelChapter.from_catalog(item, sec, self.nid, self.fetcher, self.sel) for item in sec.items]
             volume = NovelVolume(sec.idx, sec.title, sec.vol_id, chapters, dir_name=sec.dir)
             for chapter in chapters:
                 items.append((volume, chapter))
@@ -559,20 +597,8 @@ Generated by [SFACG Spider](https://github.com/light-nook-labs/sfacg)
         catalog = self._load_catalog()
         for sec in catalog.sections:
             if sec.idx == idx:
-                chapters = []
-                for item in sec.items:
-                    chapters.append(
-                        NovelChapter(
-                            idx=item.idx,
-                            title=item.title,
-                            chapter_id=item.chapter_id,
-                            fetcher=self.fetcher,
-                            sel=self.sel,
-                            novel_id=self.nid,
-                            vol_id=sec.vol_id,
-                            is_gif=item.is_gif,
-                        )
-                    )
+                chapters = [NovelChapter.from_catalog(item, sec, self.nid, self.fetcher, self.sel)
+                            for item in sec.items]
                 return NovelVolume(sec.idx, sec.title, sec.vol_id, chapters, dir_name=sec.dir)
         return None
 

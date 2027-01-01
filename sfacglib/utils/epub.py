@@ -1,10 +1,12 @@
 import re
+from io import BytesIO
 from pathlib import Path
 from urllib.parse import urlparse
 from uuid import uuid4
 
 from bs4 import BeautifulSoup, Tag
 from loguru import logger
+from PIL import Image
 
 try:
     from ebooklib import epub
@@ -64,31 +66,42 @@ def _process_images(
 
     tasks = {url: url for _, url in img_tasks}
 
-    def _fetch(url: str) -> bytes:
+    def _fetch(url: str) -> tuple[bytes, str] | None:
         try:
-            return fetcher.get_binary(url)
+            data = fetcher.get_binary(url)
+            media_type = _detect_media_type(url)
+            if media_type != 'image/svg+xml':
+                with Image.open(BytesIO(data)) as image:
+                    media_type = image.get_format_mimetype()
+                if media_type not in _MEDIA_TYPES.values():
+                    raise ValueError('不支持的图片格式')
+            return data, media_type
         except Exception as e:
             logger.warning(f'图片下载失败: {url}: {e}')
-            return b''
+            return None
 
     results_list = run_tasks(tasks, _fetch, WORKERS_EPUB_IMG, 'Images', leave=False)
-    results: dict[str, bytes] = {url: data for url, data in results_list if data}
-
-    for img, url in img_tasks:
-        if url not in results:
+    embedded: dict[str, str] = {}
+    for url, result in results_list:
+        if result is None:
             continue
+        data, media_type = result
         fname = f'image_{str(uuid4())[:8]}'
-        media_type = _detect_media_type(url)
         ext = media_type.split('/')[-1].replace('jpeg', 'jpg')
+        file_name = f'images/{fname}.{ext}'
         book.add_item(
             epub.EpubImage(
                 uid=str(uuid4()),
-                file_name=f'images/{fname}.{ext}',
+                file_name=file_name,
                 media_type=media_type,
-                content=results[url],
+                content=data,
             )
         )
-        img['src'] = f'images/{fname}.{ext}'
+        embedded[url] = file_name
+
+    for img, url in img_tasks:
+        if url in embedded:
+            img['src'] = embedded[url]
 
 
 def _md_to_html(md_text: str) -> str:

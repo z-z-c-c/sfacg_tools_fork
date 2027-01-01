@@ -4,7 +4,7 @@
 
 Multi-content-type web scraper for [SF Light Novel (sfacg.com)](https://book.sfacg.com) — a Chinese light novel, comic, and audiobook platform. Written in Python using `requests` + `BeautifulSoup`.
 
-**Status:** Not finished. Learning project. No CLI — API changes frequently during development.
+**Status:** Learning project with a local Windows web interface and a Python API.
 
 ## Architecture
 
@@ -15,6 +15,7 @@ sfacglib/
   config.py       # Centralized constants + Pydantic Settings + migration
   fetcher.py      # Smart HTTP fetcher (rotating UA, retry, rate limiting, dual-session auth)
   auth.py         # Login, session persistence, cookie management (GetLoginInfo API)
+  web_credentials.py # Opt-in Windows credential storage
   selectors.py    # CSS selector registry (loads from selectors.toml via tomllib)
   novel.py        # Novel downloader (Novel, NovelVolume, NovelChapter, ReviewComment, Review)
   comic.py        # Comic downloader (Comic, ComicChapter, ComicPage)
@@ -22,6 +23,10 @@ sfacglib/
   lolobun_novel.py # LoLoBun English novel downloader (LoLoBunNovel, LoLoBunNovelChapter)
   lolobun_comic.py # LoLoBun English comic downloader (LoLoBunComic, LoLoBunComicChapter)
   search.py       # Search API (keyword, related novels, author works)
+  web.py          # Loopback download and export service
+  web.html        # Browser form, download progress, and export links
+  web-cookie-guide.png # Redacted guide for importing a Cookie manually
+  web_projects.py # Saved projects, retries, and export metadata
   nlp.py          # NLP post-processing (merge wrapped lines)
   models/         # Pydantic models
     __init__.py   # Re-exports all catalog types
@@ -39,10 +44,17 @@ sfacglib/
 
 scripts/
   check_docs.py   # Verify AGENTS.md and README.md are in sync with codebase
+  install_windows.ps1 # Download the fixed Windows runtime on first launch
+  windows-nvidia.txt  # Pin NVIDIA packages and their hashes
 
+start_cpu.cmd     # Install and start the CPU environment
+start_nvidia.cmd  # Install and start the NVIDIA environment
+edge_extension/   # Edge popup for importing the current browser login
 opencode.json     # opencode project config
 .env              # Chatbot config (CHATBOT_BASE_URL, CHATBOT_API_KEY, CHATBOT_MODEL)
 ```
+
+Windows launchers download Python 3.12.16 x64 and the selected packages into `.windows-env`. Existing installations are reused. The web service listens on loopback and stores completed downloads under `output/web`. TXT export drops Markdown illustration blocks, and EPUB can embed the illustrations at their original positions.
 
 ## Content Structure
 

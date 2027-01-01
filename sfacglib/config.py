@@ -5,6 +5,7 @@ from pathlib import Path
 from pydantic_settings import BaseSettings
 
 PACKAGE_DIR = Path(__file__).parent
+WEB_COOKIE_GUIDE_IMAGE = PACKAGE_DIR / 'web-cookie-guide.png'
 PROJECT_DIR = PACKAGE_DIR.parent
 
 DEFAULT_DOWNLOAD_DIR = Path.home() / 'Downloads'
@@ -37,18 +38,45 @@ VIP_TIMEOUT: tuple[int, int] = (10, 20)
 
 OCR_STRIP_HEIGHT: int = 800
 OCR_WORKERS: int = 4
+WEB_DOWNLOAD_INTERVAL_DEFAULT: float = 0.0
+WEB_DOWNLOAD_INTERVAL_MAX: float = 60.0
+WEB_SESSION_ROTATE_DEFAULT: int = 39
+WEB_SESSION_ROTATE_MAX: int = 10_000
+WEB_RATE_LIMIT_HEADERS = (
+    'Retry-After', 'RateLimit', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset', 'RateLimit-Policy',
+    'X-RateLimit-Limit', 'X-RateLimit-Remaining', 'X-RateLimit-Reset',
+)
+WEB_RATE_LIMIT_BODY_LIMIT: int = 16_384
+WEB_RATE_LIMIT_HINT_LIMIT: int = 600
+WEB_DOWNLOAD_DIAGNOSTIC_IMAGE_BYTES: int = 2_000_000
+WEB_DOWNLOAD_DIAGNOSTIC_IMAGE_PIXELS: int = 1_000_000
+WEB_OCR_DEFAULT_WORKERS: int = 4
+WEB_OCR_MAX_WORKERS: int = 16
+WEB_CHAPTER_QUEUE_DEFAULT_SIZE: int = 8
+WEB_CHAPTER_QUEUE_MAX_SIZE: int = 256
+WEB_PROJECT_STATE_FILE = 'project.json'
+WEB_PROJECT_CATALOG_FILE = 'project-catalog.json'
 OCR_BRIGHTNESS_THRESHOLD: int = 130
 OCR_WHITESPACE_THRESHOLD: int = 250
 OCR_DARK_PIXEL_THRESHOLD: int = 200
 OCR_MIN_GAP: int = 5
 OCR_MIN_LINE_HEIGHT: int = 10
 OCR_MIN_STROKE_RUN: int = 10
+OCR_WATERMARK_LIGHTNESS: int = 205
+OCR_WATERMARK_ROW_GAP: int = 24
+OCR_WATERMARK_MIN_PIXELS: int = 64
+OCR_WATERMARK_MARGIN: int = 2
 
 COOKIE_DOMAIN: str = '.sfacg.com'
 
 LLM_MAX_TOKENS: int = 4096
 LLM_TEMPERATURE: float = 0.1
 LLM_TIMEOUT: int = 120
+LLM_CORRECTION_AUTO_INITIAL_WORKERS: int = 4
+LLM_CORRECTION_AUTO_MAX_WORKERS: int = 32
+LLM_CORRECTION_MANUAL_DEFAULT_WORKERS: int = 8
+LLM_CORRECTION_MAX_WORKERS: int = 256
+LLM_CORRECTION_MAX_SPLIT_DEPTH: int = 3
 
 CHATBOT_MAX_FILE_SIZE: int = 500_000
 CHATBOT_MAX_PAGES: int = 100
@@ -80,6 +108,7 @@ URL_REVIEW_DETAIL = f'{MOBILE_BASE}/cmt/l/'
 URL_AUDIO = f'{MOBILE_BASE}/ai/'
 URL_COMIC_INDEX = f'{COMIC_READER_BASE}/mh/'
 URL_LOGIN_PC = f'{PASSPORT_BASE}/Login.aspx'
+URL_LOGIN_STATUS = f'{PASSPORT_BASE}/Ajax/GetLoginInfo.ashx'
 URL_LOGIN_API_PC = f'{PASSPORT_BASE}/Ajax/QuickLogin.ashx'
 URL_LOGIN_API_MOB = f'{PASSPORT_BASE}/Ajax/QuickLoginCross.ashx'
 URL_CHECK_AUTH = f'{PC_BASE}/'
@@ -139,6 +168,7 @@ class VipMode(Enum):
 
 class Settings(BaseSettings):
     cookie: str = ''
+    ocr_use_preprocess_img: bool = False
     chatbot_base_url: str = ''
     chatbot_api_key: str = ''
     chatbot_model: str = ''
